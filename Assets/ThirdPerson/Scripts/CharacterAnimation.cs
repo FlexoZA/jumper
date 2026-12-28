@@ -2,7 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// Tells the character's Animator how fast it is moving and whether it is on the ground,
-/// so it can choose between the idle, walk, run, sidestep, jump and flip animations.
+/// so it can choose between the idle, walk, run, sidestep, jump, flip and wall run animations.
 /// </summary>
 public class CharacterAnimation : MonoBehaviour
 {
@@ -18,7 +18,9 @@ public class CharacterAnimation : MonoBehaviour
     static readonly int Flip = Animator.StringToHash("Flip");
     static readonly int FlipX = Animator.StringToHash("FlipX");
     static readonly int FlipZ = Animator.StringToHash("FlipZ");
+    static readonly int WallSide = Animator.StringToHash("WallSide");
     float airTime;
+    int wallSide;
     bool wasFlipping;
 
     void Update()
@@ -32,6 +34,12 @@ public class CharacterAnimation : MonoBehaviour
             animator.SetTrigger(Flip);
         }
         wasFlipping = controller.IsFlipping;
+
+        if (controller.WallSide != wallSide)
+        {
+            wallSide = controller.WallSide;
+            animator.SetInteger(WallSide, wallSide);
+        }
 
         animator.SetFloat(Speed, controller.GroundSpeed, 0.08f, Time.deltaTime);
 

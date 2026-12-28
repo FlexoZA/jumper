@@ -3,7 +3,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 /// <summary>
-/// The player's charged fireball. Hold the right mouse button (or the right trigger) and a fireball grows above his hands.
+/// The player's charged fireball, or ball of lightning. Hold the right mouse button (or the right trigger) and a fireball grows above his hands.
 /// Let go to throw it: the longer it was held, the bigger it is and the harder it hits.
 /// He can walk and jump meanwhile, but not sprint, flip or do another attack.
 /// </summary>
@@ -44,6 +44,7 @@ public class ChargedShot : MonoBehaviour
     public ParticleSystem fullFlash;
     [Tooltip("Ring around the crosshair that fills up.")]
     public Image chargeRing;
+    public Color ringColor = new Color(1f, 0.55f, 0.12f, 0.95f), fullRingColor = new Color(1f, 0.93f, 0.55f, 1f);
     [Tooltip("Dark cover over the picture on screen. It shrinks until he can charge again.")]
     public RectTransform cooldownCover;
 
@@ -61,10 +62,15 @@ public class ChargedShot : MonoBehaviour
 
     static readonly int Charging = Animator.StringToHash("Charging Up");
     static readonly int Heave = Animator.StringToHash("Heave");
-    static readonly Color Filling = new Color(1f, 0.55f, 0.12f, 0.95f), Full = new Color(1f, 0.93f, 0.55f, 1f);
     float readyTime = -1f, loudness, brightness;
 
     void Awake()
+    {
+        if (brightness <= 0f) GetReady();
+    }
+
+    /// <summary>Remembers how loud and bright it should be. PlayerHero calls this when it has changed the ball and the sound.</summary>
+    public void GetReady()
     {
         loudness = chargeSound.volume;
         brightness = heldGlow.intensity;
@@ -114,7 +120,7 @@ public class ChargedShot : MonoBehaviour
         chargeSound.pitch = Mathf.Lerp(0.7f, 1.35f, Charge);
         chargeSound.volume = loudness * Mathf.Lerp(0.35f, 1f, Charge);
         chargeRing.fillAmount = Charge;
-        chargeRing.color = Charge < 1f ? Filling : Color.Lerp(Filling, Full, 0.6f + 0.4f * Mathf.Sin(Time.time * 14f));
+        chargeRing.color = Charge < 1f ? ringColor : Color.Lerp(ringColor, fullRingColor, 0.6f + 0.4f * Mathf.Sin(Time.time * 14f));
 
         if (!chargeAction.IsPressed()) Throw();
     }

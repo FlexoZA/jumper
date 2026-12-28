@@ -128,3 +128,16 @@ for i in range(2):                                                   # the brawl
     x = 1.4*sweep(t, 120, 30, 13)*env(t, .003, .16) + .8*sweep(t, 150, 42, 18)*env(t, .003, .09, gap) + .6*noise(n, 45, 420)*env(t, .003, .13) \
       + .28*noise(n, 300, 2600)*env(t, .002, .06) + pops(n, .03+rng.exponential(.13, 26), rng.uniform(.04, .18, 26), 800, 3800, .005)
     save(f'HeavyLand{i+1}', x, .95, 1.7)
+for i in range(2):                                                   # the brawler growls before he leaps
+    t = T(.75); n = len(t); u = t/.75; f = (62+9*i)*(1+.35*np.sin(np.pi*u)**2)*(1+.05*noise(n, 3, 30)); ph = np.cumsum(f)/SR
+    throat = np.tanh(2.2*sum(np.sin(2*np.pi*h*ph+.7*h*h)/h**.8 for h in range(1, 26)))*(.6+.4*np.sin(2*np.pi*np.cumsum(27+6*i+8*u)/SR))
+    spec = np.fft.rfft(throat+.35*noise(n, 120, 1500)); q = np.fft.rfftfreq(n, 1/SR)
+    mouth = sum(a*np.exp(-((q-c)/w)**2) for a, c, w in ((1, 260, 170), (.75, 640, 190), (.35, 1350, 330), (.12, 2500, 600)))
+    save(f'BrawlerGrowl{i+1}', np.fft.irfft(spec*mouth, n)*np.minimum(1, t/.07)*np.minimum(1, (.75-t)/.22), .9, 1.6)
+for i in range(2):                                                   # his fist through the air
+    t = T(.36); n = len(t); a = np.exp(-((t-.13)/.055)**2); b = np.exp(-((t-.16)/.08)**2)
+    save(f'PunchSwing{i+1}', .8*noise(n, 160, 700+150*i)*b + .45*noise(n, 600, 2600)*a, .8)
+for i in range(2):                                                   # his fist hits
+    t = T(.5); n = len(t); k = 1+.1*i
+    x = 1.3*sweep(t, 190*k, 42, 26)*env(t, .001, .09) + .75*noise(n, 90, 900*k)*env(t, .001, .035) + .5*noise(n, 900, 5000)*env(t, .001, .012) + .3*noise(n, 60, 300)*env(t, .004, .11)
+    save(f'PunchHit{i+1}', x, .95, 1.9)

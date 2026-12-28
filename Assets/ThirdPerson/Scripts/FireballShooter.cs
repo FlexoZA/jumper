@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Shoots a fireball from the character's hand towards the crosshair in the middle of the screen.
+/// Shoots a fireball, or a lightning bolt, from the character's hand towards the crosshair in the middle of the screen.
 /// Left mouse button, or the west button (X / Square) on a gamepad.
 /// </summary>
 public class FireballShooter : MonoBehaviour
@@ -12,6 +12,16 @@ public class FireballShooter : MonoBehaviour
     public Fireball fireballPrefab;
     [Tooltip("Where the fireball appears.")]
     public Transform hand;
+
+    [Header("Lightning")]
+    [Tooltip("With this he shoots lightning bolts instead of fireballs. PlayerHero fills it in for the lightning hero.")]
+    public LightningBolt boltPrefab;
+    [Tooltip("A bolt always hits what is under the crosshair, so it does less damage than a fireball.")]
+    public float boltDamage = 16f;
+    public float boltKnockback = 6f;
+    public float boltRange = 40f;
+
+    [Header("Character")]
     public ThirdPersonController controller;
     public Animator animator;
 
@@ -29,6 +39,7 @@ public class FireballShooter : MonoBehaviour
     public AudioSource soundSource;
     public SoundSet throwSound;
 
+    static readonly RaycastHit[] hits = new RaycastHit[16];
     static readonly int Cast = Animator.StringToHash("Cast");
     InputAction attackAction;
     Transform cam;
@@ -74,8 +85,52 @@ public class FireballShooter : MonoBehaviour
         yield return new WaitForSeconds(releaseDelay);
         if (controller.Frozen) yield break; // knocked out before he could throw it
 
+        if (boltPrefab != null)
+        {
+            StrikeBolt();
+            yield break;
+        }
         Throw(fireballPrefab, hand, 0f);
         throwSound.Play(soundSource);
+    }
+
+    void StrikeBolt()
+    {
+        Vector3 end = Zap(transform.position + Vector3.up * 1.25f, boltRange, boltDamage, boltKnockback, false);
+        Instantiate(boltPrefab).Strike(hand.position, end); // the bolt makes its own sound
+    }
+
+    /// <summary>Lightning from that point to the crosshair. Hurts the first thing in the way and returns where it ends.</summary>
+    public Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small)
+    {
+        Vector3 direction = (AimPoint() - from).normalized;
+        RaycastHit nearest = default;
+        float distance = range;
+        int count = Physics.SphereCastNonAlloc(from, 0.12f, direction, hits, range, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            if (hits[i].transform.IsChildOf(transform) || hits[i].distance <= 0f || hits[i].distance >= distance) continue;
+            distance = hits[i].distance;
+            nearest = hits[i];
+        }
+
+        if (Shield.Stops(from, direction, distance, transform, out Shield shield, out Vector3 point))
+        {
+            if (damage > 0f) shield.Absorb(damage, point);
+            return point;
+        }
+        if (nearest.collider == null) return from + direction * range;
+        if (damage <= 0f) return nearest.point;
+
+        Vector3 push = new Vector3(direction.x, 0f, direction.z).normalized * knockback;
+        Health health = nearest.collider.GetComponent<Health>();
+        if (health != null)
+        {
+            if (small) health.TakeSmallHit(damage, push);
+            else health.TakeHit(damage, push + Vector3.up * 2.5f);
+        }
+        if (nearest.rigidbody != null) nearest.rigidbody.AddForceAtPosition(direction * knockback * 0.6f, nearest.point, ForceMode.VelocityChange);
+        return nearest.point;
     }
 
     /// <summary>Sends one fireball from that hand to the crosshair, or up to "spread" degrees beside it.</summary>

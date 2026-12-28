@@ -40,7 +40,7 @@ public class LightningBurst : MonoBehaviour
     void Redraw()
     {
         nextFlicker = age + flickerTime;
-        float reach = radius * Mathf.Clamp01(0.45f + age / 0.12f);
+        float reach = radius * transform.lossyScale.x * Mathf.Clamp01(0.45f + age / 0.12f);
         Vector3 middle = transform.position + Vector3.up * 0.25f;
 
         for (int i = 0; i < groundLines.Length; i++)

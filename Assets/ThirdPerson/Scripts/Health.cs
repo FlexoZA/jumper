@@ -2,7 +2,7 @@ using System.Collections;
 using UnityEngine;
 
 /// <summary>
-/// Health for the player and the rival. At zero the character is knocked out,
+/// Health for the player, the rival and the brawler. At zero the character is knocked out,
 /// and after a few seconds he is back at his starting place with full health.
 /// </summary>
 public class Health : MonoBehaviour
@@ -12,6 +12,8 @@ public class Health : MonoBehaviour
     public float respawnDelay = 3f;
     [Tooltip("Seconds after coming back in which he cannot be hurt.")]
     public float safeTime = 1.5f;
+    [Tooltip("How far hits push him. 1 is normal, 0.3 is for somebody heavy.")]
+    public float pushedBy = 1f;
     [Tooltip("Falling below this height also brings him back.")]
     public float lowestHeight = -15f;
 
@@ -27,6 +29,10 @@ public class Health : MonoBehaviour
     [Header("Sound")]
     public AudioSource soundSource;
     public SoundSet hitSound;
+    [Tooltip("Optional thud when he hits the ground, knocked out.")]
+    public SoundSet fallSound;
+    [Tooltip("Seconds from the knockout until he hits the ground.")]
+    public float fallTime = 0.5f;
 
     public float Current { get; private set; }
     public bool IsDown { get; private set; }
@@ -73,7 +79,7 @@ public class Health : MonoBehaviour
     {
         Current = Mathf.Max(0f, Current - damage);
         LastHitTime = Time.time;
-        controller.Push(push);
+        controller.Push(push * pushedBy);
         ShowHealth();
         if (Current <= 0f) StartCoroutine(KnockedOut());
     }
@@ -85,7 +91,9 @@ public class Health : MonoBehaviour
         animator.SetBool(Down, true);
         if (knockedOutMessage != null) knockedOutMessage.SetActive(true);
 
-        yield return new WaitForSeconds(respawnDelay);
+        yield return new WaitForSeconds(fallTime);
+        fallSound.Play(soundSource);
+        yield return new WaitForSeconds(Mathf.Max(0f, respawnDelay - fallTime));
         ComeBack();
     }
 

@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 
 /// <summary>
 /// The player's barrage. E (or the left shoulder button) fires a stream of small fireballs from both hands
-/// for a few seconds. He can walk and jump meanwhile, but not sprint, flip or do another attack.
+/// for a few seconds, or two thunderbolts that stay on for the lightning hero. He can walk and jump meanwhile, but not sprint, flip or do another attack.
 /// </summary>
 public class FireBarrage : MonoBehaviour
 {
@@ -22,6 +22,13 @@ public class FireBarrage : MonoBehaviour
     public float windUp = 0.2f;
     [Tooltip("Seconds before he can do it again, counted from the end.")]
     public float cooldown = 7f;
+
+    [Header("Lightning")]
+    [Tooltip("With these he holds two beams instead of a stream. PlayerHero fills them in for the lightning hero.")]
+    public LightningBeam[] beams;
+    [Tooltip("Damage of each beam, per second that it touches somebody.")]
+    public float beamDamage = 14f;
+    public float beamRange = 24f;
 
     [Header("References")]
     public Fireball fireballPrefab;
@@ -46,7 +53,16 @@ public class FireBarrage : MonoBehaviour
     static readonly int Barrage = Animator.StringToHash("Barrage");
     float readyTime = -1f, loudness;
 
-    void Awake() => loudness = streamSound.volume;
+    float nextHurt;
+
+    /// <summary>Remembers how loud the sound should be. PlayerHero calls this when it has changed the sound.</summary>
+    public void GetReady() => loudness = streamSound.volume;
+
+    void Awake()
+    {
+        if (loudness <= 0f) GetReady();
+    }
+
     void OnEnable() => barrageAction.Enable();
 
     void OnDisable()
@@ -79,6 +95,7 @@ public class FireBarrage : MonoBehaviour
         foreach (ParticleSystem flames in handFlames) flames.Play();
 
         bool left = true;
+        nextHurt = windUp;
         float next = windUp;
         for (float t = 0f; t < windUp + duration; t += Time.deltaTime)
         {
@@ -89,7 +106,11 @@ public class FireBarrage : MonoBehaviour
                 streamSound.Play();
             }
             // Catches up after a slow frame, so the number of fireballs stays the same.
-            for (; next <= t; next += 1f / ballsPerSecond)
+            if (beams.Length > 0)
+            {
+                if (t >= windUp) Beam(t);
+            }
+            else for (; next <= t; next += 1f / ballsPerSecond)
             {
                 shooter.Throw(fireballPrefab, left ? leftHand : rightHand, spread);
                 left = !left;
@@ -100,8 +121,23 @@ public class FireBarrage : MonoBehaviour
         End();
     }
 
+    /// <summary>Keeps both beams on the crosshair. They hurt five times a second.</summary>
+    void Beam(float time)
+    {
+        const float hurtEvery = 0.2f;
+        bool hurtNow = time >= nextHurt;
+        if (hurtNow) nextHurt += hurtEvery;
+        for (int i = 0; i < beams.Length; i++)
+        {
+            Vector3 from = transform.position + Vector3.up * 1.2f + transform.right * (i == 0 ? -0.2f : 0.2f);
+            Vector3 end = shooter.Zap(from, beamRange, hurtNow ? beamDamage * hurtEvery : 0f, 0.4f, true);
+            beams[i].Show(i == 0 ? leftHand.position : rightHand.position, end);
+        }
+    }
+
     void End()
     {
+        foreach (LightningBeam beam in beams) beam.Hide();
         IsFiring = controller.Channeling = false;
         animator.SetBool(Barrage, false);
         foreach (ParticleSystem flames in handFlames) flames.Stop();

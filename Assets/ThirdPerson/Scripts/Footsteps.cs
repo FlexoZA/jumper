@@ -1,7 +1,7 @@
 using UnityEngine;
 
 /// <summary>
-/// Plays a footstep each time a foot comes down in the walk and run animations,
+/// Plays a footstep each time a foot comes down in the walk, run and wall run animations,
 /// and a thud when the character lands after a jump.
 /// </summary>
 public class Footsteps : MonoBehaviour
@@ -17,6 +17,7 @@ public class Footsteps : MonoBehaviour
     public float shortestFall = 0.25f;
 
     static readonly int Move = Animator.StringToHash("Move");
+    static readonly int WallLeft = Animator.StringToHash("Wall Run Left"), WallRight = Animator.StringToHash("Wall Run Right");
     int lastStep;
     float airTime;
 
@@ -38,7 +39,9 @@ public class Footsteps : MonoBehaviour
         bool footDown = step != lastStep;
         lastStep = step;
 
-        if (footDown && step > 0 && state.shortNameHash == Move && airTime < 0.1f && controller.GroundSpeed > 0.8f)
+        bool onGround = state.shortNameHash == Move && airTime < 0.1f;
+        bool onWall = controller.WallSide != 0 && (state.shortNameHash == WallLeft || state.shortNameHash == WallRight);
+        if (footDown && step > 0 && (onGround || onWall) && controller.GroundSpeed > 0.8f)
             steps.Play(source, Mathf.Lerp(walkLoudness, 1f, Mathf.InverseLerp(controller.walkSpeed, controller.sprintSpeed, controller.GroundSpeed)));
     }
 }

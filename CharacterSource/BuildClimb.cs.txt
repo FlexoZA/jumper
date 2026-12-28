@@ -1,0 +1,19 @@
+using System; using System.Linq; using System.Collections.Generic; using UnityEditor; using UnityEditor.Animations; using UnityEngine;
+// Pulling himself up onto an edge. The animation does not run by itself: LedgeClimber tells it how far he is.
+public static class ClimbBuild { const string T="Assets/ThirdPerson", A=T+"/AnimeCharacter"; const float Part=.7f, High=2f;
+  static float Sm(float a,float b,float x)=>Mathf.SmoothStep(0,1,Mathf.Clamp01((x-a)/(b-a)));
+  public static void Run(){ ShaderUtil.allowAsyncCompilation=false;
+    var model=AssetDatabase.LoadAssetAtPath<GameObject>(A+"/AnimeCharacter.prefab"); foreach(var t in model.GetComponentsInChildren<Transform>()) if(t!=model.transform&&t.name!="Mesh"){ Anime.path[t.name]=AnimationUtility.CalculateTransformPath(t,model.transform); Anime.rest[t.name]=t.localPosition; }
+    float shoulder=model.GetComponentsInChildren<Transform>().First(t=>t.name=="RightUpperArm").position.y, l1=Anime.rest["RightLowerArm"].magnitude, l2=Anime.rest["RightHand"].magnitude, L=(l1+l2)/2; Debug.Log($"CLIMB shoulder {shoulder:F2} arm {l1:F2}+{l2:F2}");
+    var clip=Anime.Clip("LedgeClimb",1,40,false,(t,d)=>{ float up=Mathf.Clamp01(t/Part), over=Sm(Part,1,t); float edge=High*(1-up); // height of the edge above his feet
+      float lean=Mathf.Lerp(4,34,Sm(.35f,.7f,t))*(1-Sm(.8f,1,t)); float dz=Mathf.Lerp(.40f,.10f,over), dy=edge-shoulder-.13f+lean*.004f; float dist=Mathf.Clamp(Mathf.Sqrt(dz*dz+dy*dy),.2f,2*L*.98f); float bend=2*Mathf.Acos(dist/(2*L))*Mathf.Rad2Deg; float aim=90+Mathf.Atan2(dy,dz)*Mathf.Rad2Deg; float free=Sm(.72f,.98f,t);
+      foreach(int s in new[]{-1,1}) Anime.Arm(d,s,Mathf.Lerp(36,33,free),Mathf.Lerp(aim-bend/2+lean,2,free),Mathf.Lerp(bend,12,free),Mathf.Lerp(-40,0,free));
+      // the legs push against the wall, then the right foot goes onto the top and the left one follows
+      float k=Mathf.Sin(up*Mathf.PI*1.5f); float r=Sm(.42f,.68f,t)*(1-Sm(.74f,.98f,t)), l=Sm(.70f,.84f,t)*(1-Sm(.86f,1,t)); float hang=1-Sm(.45f,.72f,t);
+      Anime.Leg(d,1,hang*(26+22*k)+r*98,hang*(44+26*k)+r*112,8*hang+r*8,2.5f); Anime.Leg(d,-1,hang*(20-20*k)+l*48,hang*(40-22*k)+l*80,20*hang+l*14,2.5f);
+      d["Hips"]=Anime.X(lean*.55f); d["Spine"]=Anime.X(lean*.3f); d["Chest"]=Anime.X(lean*.15f); d["Neck"]=Anime.X(-lean*.2f-10*hang); d["Head"]=Anime.X(-lean*.35f-14*hang);
+      Anime.Scarf(d,t,14+22*hang,7,2); return new Vector3(0,-.10f*r,0); });
+    var ac=AssetDatabase.LoadAssetAtPath<AnimatorController>(A+"/AnimeCharacter.controller"); if(!ac.parameters.Any(p=>p.name=="Climbing")){ ac.AddParameter("Climbing",AnimatorControllerParameterType.Bool); ac.AddParameter("Climb",AnimatorControllerParameterType.Float); var f=ac.layers[0].stateMachine; var move=f.states.First(s=>s.state.name=="Move").state;
+      var st=f.AddState("Climb"); st.motion=clip; st.timeParameterActive=true; st.timeParameter="Climb"; var a=f.AddAnyStateTransition(st); a.AddCondition(AnimatorConditionMode.If,0,"Climbing"); a.duration=.08f; a.hasFixedDuration=true; a.hasExitTime=false; a.canTransitionToSelf=false; var o=st.AddTransition(move); o.AddCondition(AnimatorConditionMode.IfNot,0,"Climbing"); o.duration=.12f; o.hasFixedDuration=true; o.hasExitTime=false; EditorUtility.SetDirty(ac); }
+    SoundBuild.Edit(T+"/Player.prefab",g=>{ var c=g.GetComponent<LedgeClimber>(); if(!c) c=g.AddComponent<LedgeClimber>(); c.controller=g.GetComponent<ThirdPersonController>(); c.animator=g.GetComponent<Health>().animator; c.soundSource=SoundBuild.Src(g.transform,"Feet Sound",new Vector3(0,.1f,0),4,40); c.grabSound=SoundBuild.Set("Land",2,.45f,.1f); });
+    AssetDatabase.SaveAssets(); Debug.Log("CLIMB_DONE"); } }

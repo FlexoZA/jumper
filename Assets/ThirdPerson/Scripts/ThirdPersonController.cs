@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// Moves the character with WASD / left stick, relative to where the camera is looking.
 /// Left Shift sprints, Space jumps, and Space again in the air does a flip. The numbers below can be changed in the Inspector.
-/// RivalController builds on this script, but decides for itself where to go.
+/// WallRunner adds running along walls and LedgeClimber climbing onto edges. RivalController builds on this script, but decides for itself where to go.
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 public class ThirdPersonController : MonoBehaviour
@@ -31,6 +31,8 @@ public class ThirdPersonController : MonoBehaviour
     public float flipHeight = 1f;
     [Tooltip("How long a flip takes, in seconds. The flip animations are made for 0.62.")]
     public float flipTime = 0.62f;
+    [Tooltip("How quickly he can change direction after a leap off a wall. Lower keeps more speed.")]
+    public float leapSteering = 3f;
 
     [Header("References")]
     [Tooltip("The camera that decides which way is forward. Uses the Main Camera if left empty.")]
@@ -55,10 +57,17 @@ public class ThirdPersonController : MonoBehaviour
     /// <summary>While true he is firing a barrage or charging a fireball: he can walk and jump, but not sprint or flip.</summary>
     public bool Channeling { get; set; }
     /// <summary>In the middle of a flip, a ground pound, a barrage or a charge, so he cannot start another move.</summary>
-    public bool IsBusy => IsFlipping || ForcedVelocity != null || Channeling;
+    public bool IsBusy => IsFlipping || ForcedVelocity != null && WallSide == 0 || Channeling;
+    /// <summary>Which side the wall is on while he runs along one: -1 left, 1 right, 0 when he does not. WallRunner sets it.</summary>
+    public int WallSide { get; set; }
+
+    /// <summary>While true the movement keys do nothing, but he can still jump. LedgeClimber uses it on top of a thin wall.</summary>
+    public bool StandStill { get; set; }
 
     CharacterController controller;
     bool canFlip;
+    bool leaping;      // after a leap off a wall, until he lands: he keeps most of his speed
+    int leapFrame = -1;
     float flipEnd;
     float faceAimUntil;
     InputAction moveAction, sprintAction, jumpAction;
@@ -82,6 +91,16 @@ public class ThirdPersonController : MonoBehaviour
         velocity = speed;
     }
 
+    /// <summary>Leaps off a wall. Until he lands he keeps most of this speed, and he can flip once more.</summary>
+    public void Leap(Vector3 speed)
+    {
+        Launch(speed);
+        IsFlipping = false;
+        canFlip = flips;
+        leaping = true;
+        leapFrame = Time.frameCount; // the key press that made him leap does not count for a flip
+    }
+
     /// <summary>Puts the character somewhere else straight away.</summary>
     public void Teleport(Vector3 position, Quaternion rotation)
     {
@@ -89,9 +108,9 @@ public class ThirdPersonController : MonoBehaviour
         transform.SetPositionAndRotation(position, rotation);
         controller.enabled = true;
         velocity = Vector3.zero;
-        IsFlipping = canFlip = false;
+        IsFlipping = canFlip = leaping = false;
         ForcedVelocity = null;
-        Channeling = false;
+        Channeling = StandStill = false;
     }
 
     /// <summary>Picks the flip that fits the direction he is going, compared to the way he faces.</summary>
@@ -156,24 +175,25 @@ public class ThirdPersonController : MonoBehaviour
 
         bool sprint = false, jump = false;
         Vector3 direction = Frozen ? Vector3.zero : ReadMovement(out sprint, out jump);
+        if (StandStill) direction = Vector3.zero;
 
         float speed = sprint && !Channeling ? sprintSpeed : walkSpeed;
         Vector3 horizontal = new Vector3(velocity.x, 0f, velocity.z);
-        horizontal = Vector3.MoveTowards(horizontal, direction * speed, acceleration * Time.deltaTime);
+        horizontal = Vector3.MoveTowards(horizontal, direction * speed, (leaping ? leapSteering : acceleration) * Time.deltaTime);
 
         float vertical = velocity.y;
         if (controller.isGrounded)
         {
             // A small downward push keeps the character on the ground on slopes.
             if (vertical < 0f) vertical = -2f;
-            IsFlipping = canFlip = false;
+            IsFlipping = canFlip = leaping = false;
             if (jump)
             {
                 vertical = Mathf.Sqrt(2f * jumpHeight * -gravity);
                 canFlip = flips;
             }
         }
-        else if (jump && canFlip && !Channeling)
+        else if (jump && canFlip && !Channeling && Time.frameCount != leapFrame)
         {
             // The second press lifts him a bit more, so there is always time to finish the flip.
             vertical = Mathf.Max(vertical, Mathf.Sqrt(2f * flipHeight * -gravity));

@@ -18,8 +18,11 @@ public class ExitDialog : MonoBehaviour
     /// <summary>
     /// True while the dialog is showing. Stays true for the rest of the frame in which it closes,
     /// so the key press that closed it does not also jump or shoot.
+    /// The game is also paused while the player chooses a hero.
     /// </summary>
-    public static bool IsOpen => open || Time.frameCount == closedFrame;
+    public static bool IsOpen => open || Time.frameCount == closedFrame || HeroSelect.IsOpen;
+    /// <summary>True only while this dialog itself is showing.</summary>
+    public static bool IsShowing => open;
 
     static bool open;
     static int closedFrame = -1;
@@ -61,9 +64,10 @@ public class ExitDialog : MonoBehaviour
         if (!open) return;
         open = false;
         closedFrame = Time.frameCount;
+        window.SetActive(false);
+        if (HeroSelect.IsOpen) return; // back to choosing a hero, and the game stays paused
         Time.timeScale = 1f;
         AudioListener.pause = false;
-        window.SetActive(false);
         Cursor.lockState = CursorLockMode.Locked;
     }
 

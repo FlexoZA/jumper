@@ -2,10 +2,11 @@ using UnityEngine;
 using UnityEngine.AI;
 
 /// <summary>
-/// The brawler: big, heavy and computer-controlled. He does not attack yet.
-/// He takes turns between three things: resting, stalking (walking around the player while watching him)
-/// and running to another place. Now and then he hops or flips, and he backs off when the player comes close.
-/// Walking, turning, jumping and flipping come from ThirdPersonController.
+/// The brawler: big, heavy and computer-controlled.
+/// Most of the time he hunts: he comes after the player to punch him. In between he rests, stalks
+/// (walks around the player while watching him) or runs to another place.
+/// Now and then he hops or flips, and sometimes he backs off when the player is close.
+/// Walking, turning, jumping and flipping come from ThirdPersonController, and his attacks from BrawlerAttack.
 /// </summary>
 public class BrawlerController : ThirdPersonController
 {
@@ -17,8 +18,15 @@ public class BrawlerController : ThirdPersonController
     [Tooltip("He likes to stay between these distances from the player, in metres.")]
     public float closest = 4f;
     public float furthest = 9f;
-    [Tooltip("When the player comes closer than this, he backs off or does a backflip.")]
+    [Tooltip("When the player comes closer than this, he may back off or do a backflip.")]
     public float tooClose = 3f;
+    [Tooltip("How often he backs off then. 0 is never, 1 is always.")]
+    [Range(0f, 1f)] public float backOffChance = 0.2f;
+    [Tooltip("How often he comes after the player to punch him, instead of doing something else. 0 is never, 1 is always.")]
+    [Range(0f, 1f)] public float huntChance = 0.65f;
+
+    [Tooltip("His attacks. Without this he only moves around.")]
+    public BrawlerAttack attack;
 
     [Header("Jumps and flips")]
     [Tooltip("Shortest and longest time between two hops, in seconds.")]
@@ -28,11 +36,11 @@ public class BrawlerController : ThirdPersonController
     [Range(0f, 1f)] public float flipChance = 0.6f;
 
     /// <summary>What he is doing at the moment.</summary>
-    public enum Plan { Rest, Stalk, Run }
+    public enum Plan { Rest, Stalk, Run, Hunt }
     public Plan Current { get; private set; }
 
     const float flipRoom = 5.5f;     // how far a flip at full speed carries him
-    const float lowestHeight = -15f; // below this he has fallen off the world
+    const float lowestHeight = -12f; // below this he has fallen off the world
 
     NavMeshPath path;
     int corner;
@@ -40,7 +48,7 @@ public class BrawlerController : ThirdPersonController
     Quaternion homeRotation;
     Vector2 stalk;                   // which way he stalks: x is sideways, y is towards the player
     bool stalkFast, leaping, hopNow;
-    float planEnd, nextHopTime, nextBackOffTime, checkStuckTime, leapStart;
+    float planEnd, nextHopTime, nextBackOffTime, checkStuckTime, leapStart, newPathTime;
     float secondPressTime = float.MaxValue;
 
     protected override void SetUp()
@@ -85,6 +93,7 @@ public class BrawlerController : ThirdPersonController
         if (transform.position.y < lowestHeight)
         {
             leaping = false;
+            if (attack != null) attack.Stop();
             Teleport(home, homeRotation);
         }
     }
@@ -93,6 +102,7 @@ public class BrawlerController : ThirdPersonController
     {
         sprint = jump = false;
         if (!wander) return Vector3.zero;
+        if (attack != null && attack.IsBusy) return Vector3.zero;
 
         // The second press of a double jump, which starts the flip.
         if (Time.time > secondPressTime)
@@ -107,6 +117,12 @@ public class BrawlerController : ThirdPersonController
             if (!IsGrounded || Time.time < leapStart + 0.2f) return leapDirection;
             leaping = false;
             StartRest(0.5f);
+        }
+
+        if (IsGrounded && attack != null && attack.TryStart())
+        {
+            StartRest(0.3f); // this is what he does after the attack
+            return Vector3.zero;
         }
 
         if (IsGrounded && PlayerTooClose(out bool flipAway))
@@ -131,6 +147,10 @@ public class BrawlerController : ThirdPersonController
             direction = AlongRoute();
             if (direction == Vector3.zero) planEnd = 0f; // arrived
         }
+        else if (Current == Plan.Hunt)
+        {
+            direction = HuntDirection(out sprint);
+        }
         else if (Current == Plan.Stalk)
         {
             direction = StalkDirection();
@@ -142,7 +162,8 @@ public class BrawlerController : ThirdPersonController
             FaceAim(0.15f);
         }
 
-        if (Time.time > nextHopTime && IsGrounded && direction != Vector3.zero)
+        bool almostThere = Current == Plan.Hunt && ToTarget().magnitude < 6f;
+        if (Time.time > nextHopTime && IsGrounded && direction != Vector3.zero && !almostThere)
             hopNow = true;
         if (hopNow && IsGrounded)
         {
@@ -171,7 +192,8 @@ public class BrawlerController : ThirdPersonController
         flipAway = false;
         float distance = ToTarget().magnitude;
         if (Time.time < nextBackOffTime || distance > tooClose || distance < 0.01f) return false;
-        nextBackOffTime = Time.time + Random.Range(2.5f, 5f);
+        nextBackOffTime = Time.time + Random.Range(2f, 4f);
+        if (attack != null && Random.value >= backOffChance) return false;
         flipAway = Random.value < 0.5f;
         return true;
     }
@@ -180,6 +202,8 @@ public class BrawlerController : ThirdPersonController
 
     void NextPlan()
     {
+        if (attack != null && attack.HasTarget && Random.value < huntChance && StartHunt()) return;
+
         float choice = Random.value;
         bool farAway = ToTarget().magnitude > furthest + 3f;
         if (farAway || choice < 0.35f) StartRun();
@@ -199,6 +223,41 @@ public class BrawlerController : ThirdPersonController
         Current = Plan.Run;
         strafe = false; // he looks where he runs
         planEnd = Time.time + 4f;
+    }
+
+    bool StartHunt()
+    {
+        if (!PathToTarget()) return false;
+        Current = Plan.Hunt;
+        planEnd = Time.time + Random.Range(4f, 7f);
+        return true;
+    }
+
+    /// <summary>Straight to the player: running until he can punch, and waiting when he is within reach.</summary>
+    Vector3 HuntDirection(out bool sprint)
+    {
+        float distance = ToTarget().magnitude;
+        sprint = distance > attack.punchFrom - 0.2f;
+        strafe = distance < 5f; // close by he keeps his eyes on the player
+        if (!attack.HasTarget) planEnd = 0f;
+        if (distance < 1.7f)
+        {
+            FaceAim(0.1f);
+            return Vector3.zero;
+        }
+        if (Time.time > newPathTime && !PathToTarget()) planEnd = 0f;
+        return AlongRoute();
+    }
+
+    /// <summary>Works out the way to the player. False when he cannot get there.</summary>
+    bool PathToTarget()
+    {
+        newPathTime = Time.time + 0.25f;
+        corner = 1;
+        return NavMesh.SamplePosition(transform.position, out NavMeshHit start, 3f, NavMesh.AllAreas)
+            && NavMesh.SamplePosition(target.position, out NavMeshHit end, 2f, NavMesh.AllAreas)
+            && NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path)
+            && path.status == NavMeshPathStatus.PathComplete;
     }
 
     void StartStalk(Vector2 way, float seconds)
@@ -237,7 +296,8 @@ public class BrawlerController : ThirdPersonController
     void LookIfStuck()
     {
         if (Time.time < checkStuckTime) return;
-        bool stuck = Current != Plan.Rest && Vector3.Distance(transform.position, lastCheckedPosition) < 0.4f;
+        bool waiting = Current == Plan.Rest || Current == Plan.Hunt && ToTarget().magnitude < 2.5f;
+        bool stuck = !waiting && Vector3.Distance(transform.position, lastCheckedPosition) < 0.4f;
         lastCheckedPosition = transform.position;
         checkStuckTime = Time.time + 0.8f;
         if (!stuck) return;
@@ -263,6 +323,7 @@ public class BrawlerController : ThirdPersonController
         {
             float turn = Random.Range(40f, 140f) * (Random.value < 0.5f ? -1f : 1f);
             Vector3 place = around + Quaternion.Euler(0f, angle + turn, 0f) * Vector3.forward * Random.Range(closest, furthest);
+            place.y = home.y; // the player may stand high up, but the way there is over the ground
             if (NavMesh.SamplePosition(transform.position, out NavMeshHit start, 3f, NavMesh.AllAreas)
                 && NavMesh.SamplePosition(place, out NavMeshHit end, 2f, NavMesh.AllAreas)
                 && NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path)

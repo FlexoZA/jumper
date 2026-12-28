@@ -7,6 +7,7 @@ using UnityEngine.AI;
 /// and stops now and then to throw a lightning bolt when he can see the player.
 /// Now and then he does a ground pound instead, on the spot where the player is,
 /// or he holds two continuous thunderbolts on the player, one from each hand, that turn too slowly for a sprinter.
+/// When the player is the lightning hero, he throws fireballs instead of all that lightning (see RivalHero).
 /// He flips out of the way of fireballs, but not every time, and never while he charges up.
 /// Walking, turning and jumping come from ThirdPersonController.
 /// </summary>
@@ -38,6 +39,18 @@ public class RivalController : ThirdPersonController
     public float chargeTime = 0.7f;
     [Tooltip("How long before the bolt he stops following the player with his aim. Longer is easier to dodge.")]
     public float aimLockTime = 0.15f;
+
+    [Header("Fire")]
+    [Tooltip("With these he throws fireballs instead of lightning. RivalHero fills them in when he is the fire hero.")]
+    public Fireball fireballPrefab;
+    public Fireball smallFireballPrefab;
+    [Tooltip("Damage of a direct hit with a fireball. It can be dodged, so it is more than a bolt.")]
+    public float fireballDamage = 20f;
+    [Tooltip("How far the explosion of his fireball reaches, in metres.")]
+    public float fireballReach = 2.2f;
+    [Tooltip("Small fireballs per second in a barrage, from both hands together.")]
+    public float ballsPerSecond = 12f;
+    public SoundSet throwSound;
 
     [Header("Flips")]
     [Tooltip("How often he tries to flip away from a fireball that would hit him. 0 is never, 1 is always.")]
@@ -315,6 +328,7 @@ public class RivalController : ThirdPersonController
             // Circle round the player to one side, a bit nearer or further than now.
             float turn = Random.Range(30f, 110f) * (Random.value < 0.5f ? -1f : 1f);
             Vector3 place = around + Quaternion.Euler(0f, angle + turn, 0f) * Vector3.forward * Random.Range(closest, furthest);
+            place.y = home.y; // the player may stand high up, but the way there is over the ground
 
             if (NavMesh.SamplePosition(transform.position, out NavMeshHit from, 3f, NavMesh.AllAreas)
                 && NavMesh.SamplePosition(place, out NavMeshHit to, 2f, NavMesh.AllAreas)
@@ -391,7 +405,7 @@ public class RivalController : ThirdPersonController
         const float armTime = 0.1f;
         Vector3 running = target.controller.Velocity;
         running.y = 0f;
-        Vector3 aim = target.transform.position + Vector3.up * 1.1f + running * ((aimLockTime + armTime) * Random.value);
+        Vector3 aim = target.transform.position + Vector3.up * 1.1f + running * ((aimLockTime + armTime + FlightTime()) * Random.value);
 
         yield return new WaitForSeconds(aimLockTime);
         if (Interrupted(started)) yield break;
@@ -430,6 +444,8 @@ public class RivalController : ThirdPersonController
         IsBeaming = true;
         chargeSound.Stop();
         beamSound.Play();
+        float nextBall = 0f;
+        bool leftBall = true;
         float nextHurt = 0f;
         const float hurtEvery = 0.2f;
         for (float t = 0f; t < beamTime; t += Time.deltaTime)
@@ -437,6 +453,15 @@ public class RivalController : ThirdPersonController
             beamDirection = Vector3.RotateTowards(beamDirection.normalized,
                 (Chest(target.transform) - Chest(transform)).normalized, beamTurnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f);
             FaceAim(0.3f);
+
+            if (smallFireballPrefab != null)
+            {
+                for (; nextBall <= t; nextBall += 1f / ballsPerSecond, leftBall = !leftBall)
+                    ThrowSmall(leftBall ? leftHand : hand);
+                yield return null;
+                if (Interrupted(started)) yield break;
+                continue;
+            }
 
             bool hurtNow = t >= nextHurt;
             if (hurtNow) nextHurt += hurtEvery;
@@ -496,11 +521,37 @@ public class RivalController : ThirdPersonController
                || hit.transform == target.transform;
     }
 
+    /// <summary>How long his shot takes to reach the player. Lightning is there straight away.</summary>
+    float FlightTime() => fireballPrefab == null ? 0f
+        : Vector3.Distance(target.transform.position, transform.position) / fireballPrefab.speed;
+
+    void ThrowSmall(Transform from)
+    {
+        Vector2 stray = Random.insideUnitCircle * 1.2f;
+        Vector3 side = Vector3.Cross(Vector3.up, beamDirection).normalized * (from == hand ? 0.24f : -0.24f);
+        Fireball ball = Instantiate(smallFireballPrefab, Chest(transform) + side + beamDirection.normalized * 0.4f,
+            Quaternion.LookRotation(beamDirection) * Quaternion.Euler(stray.x, stray.y, 0f));
+        ball.owner = transform;
+        ball.damage = beamDamage * beams.Length / ballsPerSecond; // together as much as the beams
+    }
+
     void Shoot(Vector3 aim)
     {
         // Start from the chest line, so his hand cannot reach through a wall.
         Vector3 chest = transform.position + Vector3.up * 1.3f;
         Vector3 direction = (aim - chest).normalized;
+
+        if (fireballPrefab != null)
+        {
+            Fireball ball = Instantiate(fireballPrefab, chest + direction * 0.4f, Quaternion.LookRotation(direction));
+            ball.owner = transform;
+            ball.damage = fireballDamage;
+            ball.explosionRadius = fireballReach;
+            ball.explosionScale = fireballReach / 3f; // the explosion is drawn for a reach of 3 metres
+            throwSound.Play(pound.soundSource);
+            return;
+        }
+
         Vector3 end = chest + direction * (range + 4f);
 
         bool blocked = FirstHit(chest, direction, range + 4f, 0.15f, out RaycastHit hit);

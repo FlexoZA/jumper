@@ -32,6 +32,15 @@ public class ThirdPersonCamera : MonoBehaviour
     InputAction lookAction;
     float yaw;
     float pitch = 15f;
+    float tilt, wantedTilt;          // leaning over, while running along a wall
+    float shoulder = 1f, wantedShoulder = 1f; // 1 is over the right shoulder, -1 over the left
+
+    /// <summary>Leans the camera over by that many degrees, and looks over the shoulder away from the wall. Side: -1 left, 1 right, 0 none.</summary>
+    public void Lean(int wallSide, float degrees)
+    {
+        wantedTilt = degrees;
+        wantedShoulder = wallSide > 0 ? -1f : 1f;
+    }
 
     void Start()
     {
@@ -47,7 +56,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
     void Update()
     {
-        if (ExitDialog.IsOpen) return;
+        if (ExitDialog.IsOpen) return; // also while choosing a hero
         if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
             Cursor.lockState = CursorLockMode.Locked;
     }
@@ -72,10 +81,15 @@ public class ThirdPersonCamera : MonoBehaviour
         Vector3 backwards = rotation * Vector3.back;
 
         // Step sideways over the shoulder first, less if there is a wall on that side.
-        Vector3 sideways = rotation * Vector3.right;
-        focus += sideways * FreeDistance(focus, sideways, shoulderOffset);
+        float smooth = 1f - Mathf.Exp(-9f * Time.deltaTime);
+        tilt = Mathf.Lerp(tilt, wantedTilt, smooth);
+        shoulder = Mathf.Lerp(shoulder, wantedShoulder, smooth);
+        if (Mathf.Abs(tilt - wantedTilt) < 0.01f) tilt = wantedTilt;
+        if (Mathf.Abs(shoulder - wantedShoulder) < 0.001f) shoulder = wantedShoulder;
+        Vector3 sideways = rotation * Vector3.right * Mathf.Sign(shoulder);
+        focus += sideways * FreeDistance(focus, sideways, shoulderOffset * Mathf.Abs(shoulder));
 
-        transform.SetPositionAndRotation(focus + backwards * FreeDistance(focus, backwards, distance), rotation);
+        transform.SetPositionAndRotation(focus + backwards * FreeDistance(focus, backwards, distance), rotation * Quaternion.Euler(0f, 0f, tilt));
     }
 
     static readonly RaycastHit[] hits = new RaycastHit[16];

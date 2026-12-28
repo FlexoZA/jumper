@@ -250,7 +250,8 @@ public class GroundPound : MonoBehaviour
 
     void Explode(Vector3 middle)
     {
-        Instantiate(blastPrefab, middle, Quaternion.identity);
+        LightningBurst lightning = Instantiate(blastPrefab, middle, Quaternion.identity).GetComponent<LightningBurst>();
+        if (lightning != null) lightning.radius = radius; // as far as it hurts
 
         foreach (Collider other in Physics.OverlapSphere(middle, radius))
         {

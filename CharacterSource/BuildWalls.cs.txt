@@ -1,0 +1,26 @@
+using System; using System.Linq; using System.Collections.Generic; using UnityEditor; using UnityEditor.Animations; using UnityEditor.SceneManagement; using UnityEngine;
+// Wall running: two animations, the script on the player, and the extra walls in the arena.
+public static class WallBuild { const string T="Assets/ThirdPerson", A=T+"/AnimeCharacter";
+  // Runs with the feet on the wall and the body leaning away from it. side: 1 = the wall is on his right.
+  static AnimationClip Make(string n,int side){ return Anime.Clip(n,.42f,24,true,(t,d)=>{ float C(float x)=>Mathf.Cos(2*Mathf.PI*x); float Sn(float x)=>Mathf.Sin(2*Mathf.PI*x);
+      foreach(int s in new[]{-1,1}){ float p=s<0?t:t+.5f, sw=C(p), lift=Mathf.Max(0,-Sn(p)); float kn=20+88*Mathf.Pow(lift,1.1f)+8*Mathf.Max(0,Sn(p)); float hip=16+42*sw+16*lift; Anime.Leg(d,s,hip,kn,(hip-kn)*.5f+6,s==side?4:-3);
+        if(s==side) Anime.Arm(d,s,-6,8-10*sw,34,20); else Anime.Arm(d,s,8,-8-34*sw,62); }
+      d["Hips"]=Anime.Zr(side*24)*Anime.X(8)*Anime.Y(-9*C(t)); d["Spine"]=Anime.X(7)*Anime.Y(8*C(t))*Anime.Zr(-side*5); d["Chest"]=Anime.X(3)*Anime.Y(9*C(t))*Anime.Zr(-side*4); d["Neck"]=Anime.X(-5)*Anime.Zr(-side*5); d["Head"]=Anime.X(-9)*Anime.Y(-8*C(t))*Anime.Zr(-side*7);
+      Anime.Scarf(d,t,66,11,2); return new Vector3(-side*.02f,-.06f+.04f*Mathf.Max(0,C(2*t)),0); }); }
+  public static void Run(){ ShaderUtil.allowAsyncCompilation=false;
+    var model=AssetDatabase.LoadAssetAtPath<GameObject>(A+"/AnimeCharacter.prefab"); foreach(var t in model.GetComponentsInChildren<Transform>()) if(t!=model.transform&&t.name!="Mesh"){ Anime.path[t.name]=AnimationUtility.CalculateTransformPath(t,model.transform); Anime.rest[t.name]=t.localPosition; }
+    var l=Make("WallRunLeft",-1); var r=Make("WallRunRight",1);
+    var ac=AssetDatabase.LoadAssetAtPath<AnimatorController>(A+"/AnimeCharacter.controller"); if(!ac.parameters.Any(p=>p.name=="WallSide")){ ac.AddParameter("WallSide",AnimatorControllerParameterType.Int); var f=ac.layers[0].stateMachine; var jump=f.states.First(s=>s.state.name=="Jump").state;
+      foreach(var (n,c,m) in new[]{("Wall Run Left",l,AnimatorConditionMode.Less),("Wall Run Right",r,AnimatorConditionMode.Greater)}){ var st=f.AddState(n); st.motion=c; var a=f.AddAnyStateTransition(st); a.AddCondition(m,0,"WallSide"); a.duration=.1f; a.hasFixedDuration=true; a.hasExitTime=false; a.canTransitionToSelf=false; var o=st.AddTransition(jump); o.AddCondition(AnimatorConditionMode.Equals,0,"WallSide"); o.duration=.1f; o.hasFixedDuration=true; o.hasExitTime=false; } EditorUtility.SetDirty(ac); }
+    SoundBuild.Edit(T+"/Player.prefab",g=>{ var w=g.GetComponent<WallRunner>(); if(!w) w=g.AddComponent<WallRunner>(); w.controller=g.GetComponent<ThirdPersonController>(); w.soundSource=SoundBuild.Src(g.transform,"Feet Sound",new Vector3(0,.1f,0),4,40); w.jumpSound=SoundBuild.Set("Land",2,.8f,.08f); });
+    var mp=T+"/Materials/Run Walls.mat"; var mat=AssetDatabase.LoadAssetAtPath<Material>(mp); if(!mat){ AssetDatabase.CopyAsset(T+"/Materials/Blocks.mat",mp); mat=AssetDatabase.LoadAssetAtPath<Material>(mp); mat.SetColor("_BaseColor",new Color32(0x2F,0xA6,0xA0,255)); EditorUtility.SetDirty(mat); }
+    foreach(var scene in new[]{T+"/ThirdPerson.unity"}){ var sc=EditorSceneManager.OpenScene(scene); var env=GameObject.Find("Environment").transform; var old=env.Find("Run Walls"); if(old) UnityEngine.Object.DestroyImmediate(old.gameObject); var g=new GameObject("Run Walls").transform; g.SetParent(env,false); var blocks=GameObject.Find("Wall").GetComponent<MeshRenderer>();
+      void Box(string n,float x,float y,float z,float sx,float sy,float sz,bool orange=false){ var b=GameObject.CreatePrimitive(PrimitiveType.Cube); b.name=n; b.transform.SetParent(g,false); b.transform.localPosition=new Vector3(x,y,z); b.transform.localScale=new Vector3(sx,sy,sz); b.GetComponent<MeshRenderer>().sharedMaterial=orange?blocks.sharedMaterial:mat; }
+      // East: four walls in a zigzag, with a platform at the end that can only be reached from the walls.
+      Box("Zigzag 1",13,2.5f,-13,.5f,5,10); Box("Zigzag 2",18,2.5f,-2,.5f,5,12); Box("Zigzag 3",13,2.5f,8,.5f,5,12); Box("Zigzag 4",18,2.5f,17,.5f,5,10); Box("Zigzag Platform",13.5f,1.25f,26.2f,10,2.5f,6.4f,true);
+      // West: a thin wall next to a tower. Kick off from one to the other to get to the top.
+      Box("Tower",-21,2.5f,12,4,5,6,true); Box("Tower Wall",-15.25f,4,12,.5f,8,6);
+      // South west: two long walls beside each other.
+      Box("Long Wall 1",-17,2.5f,-14,14,5,.5f); Box("Long Wall 2",-15,2.5f,-19,14,5,.5f);
+      EditorSceneManager.MarkSceneDirty(sc); EditorSceneManager.SaveScene(sc); }
+    AssetDatabase.SaveAssets(); Debug.Log("WALLS_DONE"); } }
