@@ -1,0 +1,74 @@
+using System; using System.IO; using System.Collections.Generic; using UnityEditor; using UnityEditor.Animations; using UnityEditor.SceneManagement; using UnityEngine; using UnityEngine.Rendering;
+public static class Anime {
+  const string R="Assets/ThirdPerson/AnimeCharacter"; [Serializable] class H{ public string[] names; public int[] parents; public float[] pos; public string[] mats; }
+  static string root=>Path.GetFullPath("../");
+  static T Save<T>(T o,string p) where T:UnityEngine.Object { var e=AssetDatabase.LoadAssetAtPath<T>(p); if(e){ EditorUtility.CopySerialized(o,e); EditorUtility.SetDirty(e); return e;} AssetDatabase.CreateAsset(o,p); return o; }
+  public static Dictionary<string,string> path=new(); public static Dictionary<string,Vector3> rest=new();
+  public static AnimationClip Clip(string n,float len,int keys,bool loop,Func<float,Dictionary<string,Quaternion>,Vector3> f){
+    var c=new AnimationClip{name=n,frameRate=60}; var cur=new Dictionary<string,AnimationCurve[]>(); var hp=new[]{new AnimationCurve(),new AnimationCurve(),new AnimationCurve()}; var last=new Dictionary<string,Quaternion>();
+    for(int k=0;k<=keys;k++){ float t=(float)k/keys; var d=new Dictionary<string,Quaternion>(); foreach(var b in path.Keys) d[b]=Quaternion.identity; var h=rest["Hips"]+f(t,d);
+      for(int i=0;i<3;i++) hp[i].AddKey(new Keyframe(t*len,h[i]));
+      foreach(var kv in d){ var q=kv.Value; if(last.TryGetValue(kv.Key,out var l)&&Quaternion.Dot(l,q)<0) q=new Quaternion(-q.x,-q.y,-q.z,-q.w); last[kv.Key]=q; if(!cur.TryGetValue(kv.Key,out var a)) cur[kv.Key]=a=new[]{new AnimationCurve(),new AnimationCurve(),new AnimationCurve(),new AnimationCurve()}; for(int i=0;i<4;i++) a[i].AddKey(new Keyframe(t*len,q[i])); } }
+    void Smooth(AnimationCurve a){ int m=a.length; for(int i=0;i<m;i++){ int p=i>0?i-1:(loop?m-2:0), q=i<m-1?i+1:(loop?1:m-1); float dt=(i>0&&i<m-1||loop)?2*len/keys:len/keys; var k=a[i]; k.inTangent=k.outTangent=(a[q].value-a[p].value)/dt; a.MoveKey(i,k);} }
+    foreach(var kv in cur) for(int i=0;i<4;i++){ Smooth(kv.Value[i]); c.SetCurve(path[kv.Key],typeof(Transform),"localRotation."+"xyzw"[i],kv.Value[i]); }
+    for(int i=0;i<3;i++){ Smooth(hp[i]); c.SetCurve(path["Hips"],typeof(Transform),"localPosition."+"xyz"[i],hp[i]); }
+    var s=AnimationUtility.GetAnimationClipSettings(c); s.loopTime=loop; AnimationUtility.SetAnimationClipSettings(c,s); return Save(c,$"{folder}/{n}.anim"); }
+  public static string folder=R+"/Animations";
+  // how far to move the hips so the lowest point of the boots touches the ground
+  public static float Ground(Dictionary<string,Quaternion> d){ float m=9; foreach(var s in new[]{"Left","Right"}){ float x=s=="Left"?-1:1; foreach(var e in new[]{new Vector3(x*.09f,0,-.085f),new Vector3(x*.095f,0,.06f),new Vector3(x*.095f,.004f,.15f)}){ var foot=new Vector3(x*.092f,.09f,-.015f); var q=d[s+"Foot"]*(e-foot)+rest[s+"Foot"]; q=d[s+"LowerLeg"]*q+rest[s+"LowerLeg"]; q=d[s+"UpperLeg"]*q+rest[s+"UpperLeg"]; q=d["Hips"]*q+rest["Hips"]; m=Mathf.Min(m,q.y);} } return -m; }
+  public static Quaternion X(float a)=>Quaternion.AngleAxis(a,Vector3.right); public static Quaternion Y(float a)=>Quaternion.AngleAxis(a,Vector3.up); public static Quaternion Zr(float a)=>Quaternion.AngleAxis(a,Vector3.forward);
+  // s=-1 left, +1 right. lower: degrees down from the modelled 45 degree arm; swing: + is forward; bend: elbow
+  public static void Arm(Dictionary<string,Quaternion> d,int s,float lower,float swing,float bend,float hand=0){ string n=s<0?"Left":"Right"; var z=Zr(-s*lower); d[n+"UpperArm"]=X(-swing)*z; d[n+"LowerArm"]=Quaternion.Inverse(z)*X(-bend)*Zr(-s*Mathf.Min(8,42-lower))*z; d[n+"Hand"]=Quaternion.Inverse(z)*X(-hand)*z; }
+  public static void Leg(Dictionary<string,Quaternion> d,int s,float swing,float knee,float foot,float spread=0){ string n=s<0?"Left":"Right"; d[n+"UpperLeg"]=X(-swing)*Zr(s*spread); d[n+"LowerLeg"]=X(knee); d[n+"Foot"]=X(foot); }
+  public static void Scarf(Dictionary<string,Quaternion> d,float t,float lift,float wave,int n){ int j=0; foreach(var s in new[]{"Left","Right"}){ float o=j++*.13f; for(int i=0;i<3;i++) d[s+"Scarf"+(i+1)]=X((lift*(i==0?1f:.28f))+wave*Mathf.Sin(2*Mathf.PI*(t*n-o-i*.17f)))*Y(wave*.4f*Mathf.Sin(2*Mathf.PI*(t*n-o-i*.2f)+1)); } }
+  static float Sn(float t)=>Mathf.Sin(2*Mathf.PI*t); static float Cs(float t)=>Mathf.Cos(2*Mathf.PI*t);
+  static Material Mat(string n,Color c,float rim,float shine=0,Texture2D tex=null){ var p=$"{R}/Materials/{n}.mat"; var m=new Material(Shader.Find("ThirdPerson/Anime Toon")){name=n}; m.SetColor("_BaseColor",c); m.SetFloat("_RimStrength",rim); m.SetFloat("_ShineStrength",shine); if(tex) m.SetTexture("_DecalMap",tex); if(n=="Skin"){ m.SetColor("_ShadeColor",new Color(.88f,.68f,.70f)); m.SetColor("_OutlineColor",new Color(.48f,.26f,.26f)); m.SetFloat("_ShadeEdge",-.12f);} return Save(m,p); }
+  static Color C(int h)=>new Color32((byte)(h>>16),(byte)(h>>8),(byte)h,255);
+  public static void Run(){
+    ShaderUtil.allowAsyncCompilation=false; Directory.CreateDirectory(R+"/Materials"); Directory.CreateDirectory(R+"/Animations"); AssetDatabase.Refresh();
+    var ti=(TextureImporter)AssetImporter.GetAtPath(R+"/Face.png"); ti.wrapMode=TextureWrapMode.Clamp; ti.alphaIsTransparency=false; ti.anisoLevel=4; ti.textureCompression=TextureImporterCompression.CompressedHQ; ti.SaveAndReimport();
+    H h; Vector3[] v,nn; Vector2[] uv; BoneWeight[] bw; var tris=new List<int[]>();
+    using(var r=new BinaryReader(File.OpenRead(root+"model/char.bin"))){ h=JsonUtility.FromJson<H>(System.Text.Encoding.UTF8.GetString(r.ReadBytes(r.ReadInt32()))); int n=r.ReadInt32(); v=new Vector3[n]; nn=new Vector3[n]; uv=new Vector2[n]; bw=new BoneWeight[n];
+      for(int i=0;i<n;i++) v[i]=new(r.ReadSingle(),r.ReadSingle(),r.ReadSingle()); for(int i=0;i<n;i++) nn[i]=new(r.ReadSingle(),r.ReadSingle(),r.ReadSingle()); for(int i=0;i<n;i++) uv[i]=new(r.ReadSingle(),r.ReadSingle());
+      for(int i=0;i<n;i++){ bw[i].boneIndex0=r.ReadInt32(); bw[i].boneIndex1=r.ReadInt32(); bw[i].boneIndex2=r.ReadInt32(); bw[i].boneIndex3=r.ReadInt32(); }
+      for(int i=0;i<n;i++){ bw[i].weight0=r.ReadSingle(); bw[i].weight1=r.ReadSingle(); bw[i].weight2=r.ReadSingle(); bw[i].weight3=r.ReadSingle(); }
+      foreach(var _ in h.mats){ var t=new int[r.ReadInt32()]; for(int i=0;i<t.Length;i++) t[i]=r.ReadInt32(); tris.Add(t); } }
+    var go=new GameObject("AnimeCharacter"); var bones=new Transform[h.names.Length]; var bind=new Matrix4x4[bones.Length];
+    for(int i=0;i<bones.Length;i++){ var b=new GameObject(h.names[i]).transform; b.SetParent(h.parents[i]<0?go.transform:bones[h.parents[i]],false); b.position=new Vector3(h.pos[i*3],h.pos[i*3+1],h.pos[i*3+2]); bones[i]=b; bind[i]=b.worldToLocalMatrix; path[h.names[i]]=AnimationUtility.CalculateTransformPath(b,go.transform); rest[h.names[i]]=b.localPosition; }
+    var me=new Mesh{name="AnimeCharacter",indexFormat=IndexFormat.UInt32}; me.vertices=v; me.normals=nn; me.uv=uv; me.boneWeights=bw; me.bindposes=bind; me.subMeshCount=tris.Count; for(int i=0;i<tris.Count;i++) me.SetTriangles(tris[i],i); me.RecalculateBounds(); MeshUtility.Optimize(me); MeshUtility.SetMeshCompression(me,ModelImporterMeshCompression.Off); me=Save(me,R+"/AnimeCharacter.mesh");
+    var tex=AssetDatabase.LoadAssetAtPath<Texture2D>(R+"/Face.png");
+    var mats=new Dictionary<string,Material>{["Skin"]=Mat("Skin",C(0xFFDCC4),.10f,0,tex),["Hair"]=Mat("Hair",C(0x34457E),.45f,.55f),["Jacket"]=Mat("Jacket",C(0xF1EEE8),.12f),["Trim"]=Mat("Trim",C(0x2B3A66),.3f),["Trousers"]=Mat("Trousers",C(0x3A3F52),.3f),["Boots"]=Mat("Boots",C(0x6B4433),.3f),["Scarf"]=Mat("Scarf",C(0xD8343F),.3f)};
+    var mg=new GameObject("Mesh"); mg.transform.SetParent(go.transform,false); var sm=mg.AddComponent<SkinnedMeshRenderer>(); sm.sharedMesh=me; sm.bones=bones; sm.rootBone=bones[0]; sm.sharedMaterials=Array.ConvertAll(h.mats,m=>mats[m]); sm.localBounds=new Bounds(new Vector3(0,0,0),new Vector3(2,2.4f,2)); sm.quality=SkinQuality.Bone4;
+    // ---- animations
+    var idle=Clip("Idle",3,24,true,(t,d)=>{ float b=Sn(t); d["Spine"]=X(1f*b); d["Chest"]=X(-1.6f*b); d["Head"]=X(.8f*b)*Y(3*Sn(t)); Arm(d,-1,33+b,2,12); Arm(d,1,33+b,2,12); Leg(d,-1,1,2,-1,2.5f); Leg(d,1,1,2,-1,2.5f); Scarf(d,t,2,3,1); return new Vector3(0,Ground(d),0); });
+    var walk=Clip("Walk",.62f,24,true,(t,d)=>{ foreach(int s in new[]{-1,1}){ float p=s<0?t:t+.5f; float sw=Cs(p); // sw=1: heel strike, foot in front
+        float lift=Mathf.Max(0,-Sn(p)); float kn=8+48*lift+6*Mathf.Max(0,Sn(p)); float hip=4+27*sw+10*lift; Leg(d,s,hip,kn,hip-kn+(sw>.6f?-14*(sw-.6f)/.4f:0)+(sw<-.5f?22*(-sw-.5f)/.5f:0)); Arm(d,s,31,-26*sw,24+10*Mathf.Max(0,-sw)); }
+        d["Hips"]=Y(-7*Cs(t))*Zr(2*Sn(t)); d["Spine"]=X(4)*Y(5*Cs(t)); d["Chest"]=Y(8*Cs(t)); d["Head"]=X(-3)*Y(-6*Cs(t)); Scarf(d,t,24,7,1); return new Vector3(0,Ground(d),0); });
+    var run=Clip("Run",.5f,24,true,(t,d)=>{ foreach(int s in new[]{-1,1}){ float p=s<0?t:t+.5f; float sw=Cs(p); float lift=Mathf.Max(0,-Sn(p)); float kn=18+92*Mathf.Pow(lift,1.1f)+8*Mathf.Max(0,Sn(p)); float hip=14+40*sw+16*lift; Leg(d,s,hip,kn,(hip-kn)*.55f+(sw<-.4f?18*(-sw-.4f)/.6f:0)+6); Arm(d,s,25,-10-46*sw,88,0); }
+        d["Hips"]=X(6)*Y(-10*Cs(t)); d["Spine"]=X(8)*Y(8*Cs(t)); d["Chest"]=X(3)*Y(12*Cs(t)); d["Neck"]=X(-5); d["Head"]=X(-9)*Y(-10*Cs(t)); Scarf(d,t,62,11,2); return new Vector3(0,Ground(d)+.05f*Mathf.Max(0,Cs(2*t)),0); });
+    var jump=Clip("Jump",.6f,12,true,(t,d)=>{ float b=Sn(t); Leg(d,-1,48,78,18); Leg(d,1,2,34+2*b,30); Arm(d,-1,2,-18,38); Arm(d,1,-6,22,42); d["Hips"]=X(4); d["Spine"]=X(5); d["Chest"]=X(-2)*Y(6); d["Head"]=X(-4); Scarf(d,t,70,9,1); return Vector3.zero; });
+    var cast=Clip("Cast",.6f,24,false,(t,d)=>{ float u=t<.2f?Mathf.SmoothStep(0,1,t/.2f):t<.55f?1:Mathf.SmoothStep(1,0,(t-.55f)/.45f);
+        float kick=t>.2f&&t<.45f?Mathf.Sin((t-.2f)/.25f*Mathf.PI):0; Arm(d,1,Mathf.Lerp(31,40,u),Mathf.Lerp(0,78+6*kick,u),Mathf.Lerp(14,6+16*kick,u)); var z=Zr(-Mathf.Lerp(31,40,u)); d["RightHand"]=Quaternion.Inverse(z)*X(-62*u)*Y(-80*u)*z;
+        Arm(d,-1,Mathf.Lerp(31,24,u),-34*u,Mathf.Lerp(14,80,u)); d["Chest"]=Y(-16*u); d["Head"]=Y(12*u)*X(2*u); return Vector3.zero; });
+    // ---- animator
+    var cp=R+"/AnimeCharacter.controller"; AssetDatabase.DeleteAsset(cp); var ac=AnimatorController.CreateAnimatorControllerAtPath(cp); ac.AddParameter("Speed",AnimatorControllerParameterType.Float); ac.AddParameter(new AnimatorControllerParameter{name="Grounded",type=AnimatorControllerParameterType.Bool,defaultBool=true});
+    var mv=ac.CreateBlendTreeInController("Move",out var bt); bt.blendParameter="Speed"; bt.useAutomaticThresholds=false; bt.AddChild(idle,0); bt.AddChild(walk,3); bt.AddChild(run,6);
+    var fsm=ac.layers[0].stateMachine; var ju=fsm.AddState("Jump"); ju.motion=jump; fsm.defaultState=mv; var a1=mv.AddTransition(ju); a1.hasExitTime=false; a1.duration=.12f; a1.AddCondition(AnimatorConditionMode.IfNot,0,"Grounded"); var a2=ju.AddTransition(mv); a2.hasExitTime=false; a2.duration=.12f; a2.AddCondition(AnimatorConditionMode.If,0,"Grounded");
+    FireBuild.CastLayer(ac,cast,path);
+    var an=go.AddComponent<Animator>(); an.runtimeAnimatorController=ac; an.applyRootMotion=false; an.cullingMode=AnimatorCullingMode.AlwaysAnimate;
+    var pf=PrefabUtility.SaveAsPrefabAsset(go,R+"/AnimeCharacter.prefab"); UnityEngine.Object.DestroyImmediate(go);
+    // ---- swap into Player, keeping the root so scenes that use it update by themselves
+    const string PP="Assets/ThirdPerson/Player.prefab", OLD="Assets/ThirdPerson/Player (Block Figure).prefab"; if(!File.Exists(OLD)) AssetDatabase.CopyAsset(PP,OLD);
+    var pr=PrefabUtility.LoadPrefabContents(PP); foreach(var n in new[]{"Body","AnimeCharacter"}){ var t=pr.transform.Find(n); if(t) UnityEngine.Object.DestroyImmediate(t.gameObject); }
+    foreach(var c in pr.GetComponents<SimpleWalkAnimation>()) UnityEngine.Object.DestroyImmediate(c); foreach(var c in pr.GetComponents<CharacterAnimation>()) UnityEngine.Object.DestroyImmediate(c);
+    var ins=(GameObject)PrefabUtility.InstantiatePrefab(pf,pr.transform); var ca=pr.AddComponent<CharacterAnimation>(); ca.controller=pr.GetComponent<ThirdPersonController>(); ca.animator=ins.GetComponent<Animator>(); FireBuild.Attach(pr,ins); PrefabUtility.SaveAsPrefabAsset(pr,PP); PrefabUtility.UnloadPrefabContents(pr); AssetDatabase.SaveAssets();
+    Shots(); FireBuild.Shots(); Debug.Log("BUILD_DONE verts "+me.vertexCount);
+  }
+  static void Shots(){
+    EditorSceneManager.OpenScene("Assets/ThirdPerson/ThirdPerson.unity"); var p=GameObject.Find("Player"); var g=p.GetComponentInChildren<Animator>().gameObject; var cam=new GameObject().AddComponent<Camera>(); cam.nearClipPlane=.05f; cam.backgroundColor=C(0xB9D3EA); 
+    p.transform.rotation=Quaternion.Euler(0,180,0);
+    void Shot(string n,string clip,float t,float yaw,Vector3 at,float dist,float fov=28,float pitch=4){ var c=AssetDatabase.LoadAssetAtPath<AnimationClip>($"{R}/Animations/{clip}.anim"); c.SampleAnimation(g,t*c.length); var sm=g.GetComponentInChildren<SkinnedMeshRenderer>(true); var bk=new Mesh(); sm.BakeMesh(bk,true); var tg=new GameObject(); tg.transform.SetPositionAndRotation(sm.transform.position,sm.transform.rotation); tg.AddComponent<MeshFilter>().sharedMesh=bk; tg.AddComponent<MeshRenderer>().sharedMaterials=sm.sharedMaterials; sm.enabled=false; var q=Quaternion.Euler(pitch,yaw,0); cam.fieldOfView=fov; cam.transform.SetPositionAndRotation(at-q*Vector3.forward*dist,q); var rt=new RenderTexture(720,900,24){antiAliasing=4}; cam.targetTexture=rt; cam.Render(); cam.Render(); RenderTexture.active=rt; var x=new Texture2D(720,900,TextureFormat.RGB24,false); x.ReadPixels(new Rect(0,0,720,900),0,0); x.Apply(); cam.targetTexture=null; RenderTexture.active=null; UnityEngine.Object.DestroyImmediate(tg); File.WriteAllBytes($"shot_{n}.png",x.EncodeToPNG()); }
+    var body=new Vector3(0,.93f,0); var hd=new Vector3(0,1.6f,0);
+    Shot("1front","Idle",0,0,body,4.4f); Shot("2q","Idle",0,-35,body,4.4f); Shot("3back","Idle",0,160,body,4.4f); Shot("4face","Idle",0,0,hd,1.25f,28,0); Shot("5face34","Idle",0,-35,hd,1.25f,28,2); Shot("6walk","Walk",.05f,70,body,4.4f); Shot("7run","Run",.05f,70,body,4.4f); Shot("8run2","Run",.3f,-40,body,4.4f); Shot("9jump","Jump",0,50,body,4.4f); Shot("92walk2","Walk",.3f,70,body,4.4f); Shot("93walk3","Walk",.25f,0,body,4.4f); Shot("94run3","Run",.18f,90,body,4.4f); Shot("95run4","Run",.32f,160,body,4.4f); Shot("96cast","Cast",.3f,50,body,4.4f); Shot("97cast2","Cast",.3f,-30,body,4.4f); Shot("91side","Idle",0,90,hd,1.25f);
+  }
+}

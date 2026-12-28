@@ -1328,6 +1328,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: Brawler
       objectReference: {fileID: 0}
+    - target: {fileID: 7136216891313153389, guid: 6af09b3b761508b16ba5c4929d3dd6d8, type: 3}
+      propertyPath: wander
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []

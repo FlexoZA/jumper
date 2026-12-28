@@ -118,3 +118,13 @@ for i in range(2):                                                    # big expl
     t = T(1.9); n = len(t); f = 1-.1*i
     save(f'ChargeBoom{i+1}', 1.6*sweep(t, 150*f, 32, 6)*env(t, .003, .42) + 1.0*noise(n, 50, 500*f)*env(t, .004, .38) + .6*noise(n, 400, 5000)*env(t, .001, .10) \
          + pops(n, .1+rng.exponential(.35, 40), rng.uniform(.05, .25, 40), 700, 4500, .008), .95, 2.0)
+for i in range(4):                                                   # the brawler's steps: a deep thud that shakes the ground
+    t = T(.42); n = len(t); f = rng.uniform(.92, 1.08)
+    x = 1.2*sweep(t, 105*f, 36*f, 24)*env(t, .003, .085) + .5*sweep(t, 210*f, 85, 40)*env(t, .002, .035) + .42*noise(n, 60, 480)*env(t, .003, .06) \
+      + .16*noise(n, 500, 2600)*env(t, .003, .03) + pops(n, .02+rng.exponential(.07, 14), rng.uniform(.03, .12, 14), 900, 3800, .004)
+    save(f'HeavyStep{i+1}', x, .9, 1.5)
+for i in range(2):                                                   # the brawler landing after a jump or a flip
+    t = T(.8); n = len(t); gap = .03+.012*i
+    x = 1.4*sweep(t, 120, 30, 13)*env(t, .003, .16) + .8*sweep(t, 150, 42, 18)*env(t, .003, .09, gap) + .6*noise(n, 45, 420)*env(t, .003, .13) \
+      + .28*noise(n, 300, 2600)*env(t, .002, .06) + pops(n, .03+rng.exponential(.13, 26), rng.uniform(.04, .18, 26), 800, 3800, .005)
+    save(f'HeavyLand{i+1}', x, .95, 1.7)
