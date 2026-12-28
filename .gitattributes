@@ -1,0 +1,19 @@
+* text=auto
+
+*.cs text diff=csharp
+*.shader text
+
+# Unity's own text files: keep line endings as Unity writes them
+*.unity text=auto eol=lf
+*.prefab text=auto eol=lf
+*.asset text=auto eol=lf
+*.mat text=auto eol=lf
+*.anim text=auto eol=lf
+*.controller text=auto eol=lf
+*.meta text=auto eol=lf
+
+# Big generated meshes: do not show line-by-line changes
+*.mesh text=auto eol=lf -diff
+
+*.png binary
+*.wav binary

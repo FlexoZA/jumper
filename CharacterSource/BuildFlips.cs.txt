@@ -1,0 +1,19 @@
+using System.Collections.Generic; using System.Linq; using UnityEditor; using UnityEditor.Animations; using UnityEngine;
+// Front flip, backflip and side flips. The hips turn one full circle while the rest of the body tucks in and opens up again.
+public static class FlipBuild { const string A="Assets/ThirdPerson/AnimeCharacter";
+  static AnimationClip Make(string n,float x,float z){ return Anime.Clip(n,.62f,40,false,(t,d)=>{ float u=Mathf.Clamp01((t-.03f)/.80f); float turn=360*Mathf.Lerp(u,Mathf.SmoothStep(0,1,u),.75f); float k=Mathf.SmoothStep(0,1,Mathf.Clamp01(t/.24f))*(1-Mathf.SmoothStep(0,1,Mathf.Clamp01((t-.60f)/.30f))); float L(float a,float b)=>Mathf.Lerp(a,b,k);
+      if(x==0){ // tucked in, hands at the knees
+        foreach(int s in new[]{-1,1}){ Anime.Leg(d,s,L(s<0?30:8,112),L(s<0?48:30,128),L(20,24),L(2,5)); Anime.Arm(d,s,L(8,36),L(z<0?70*(1-t):10,64),L(40,62)); }
+        d["Spine"]=Anime.X(L(z<0?-6:8,24)); d["Chest"]=Anime.X(L(0,16)); d["Neck"]=Anime.X(L(0,10)); d["Head"]=Anime.X(L(-4,z<0?-6:18)); d["Hips"]=Anime.X(z*turn);
+      } else { // open, like a cartwheel without hands: the legs scissor past each other
+        int lead=x<0?-1:1; foreach(int s in new[]{-1,1}){ bool f=s==lead; Anime.Leg(d,s,L(f?25:5,f?38:-22),L(35,f?42:30),L(18,28),L(2,f?20:42)); Anime.Arm(d,s,L(8,f?30:-6),L(10,f?35:12),L(40,f?70:34)); }
+        d["Spine"]=Anime.Zr(-x*L(4,14))*Anime.X(6); d["Chest"]=Anime.Zr(-x*L(0,8)); d["Head"]=Anime.X(-4)*Anime.Zr(x*L(0,10)); d["Hips"]=Anime.Zr(-x*turn);
+      } Anime.Scarf(d,t,Mathf.Lerp(60,38,k),14,2); return Vector3.zero; }); }
+  public static void Run(){
+    var model=AssetDatabase.LoadAssetAtPath<GameObject>(A+"/AnimeCharacter.prefab"); foreach(var t in model.GetComponentsInChildren<Transform>()) if(t!=model.transform&&t.name!="Mesh"){ Anime.path[t.name]=AnimationUtility.CalculateTransformPath(t,model.transform); Anime.rest[t.name]=t.localPosition; }
+    var clips=new[]{(Make("FlipForward",0,1),0f,1f),(Make("FlipBackward",0,-1),0f,-1f),(Make("FlipLeft",-1,0),-1f,0f),(Make("FlipRight",1,0),1f,0f)};
+    var ac=AssetDatabase.LoadAssetAtPath<AnimatorController>(A+"/AnimeCharacter.controller"); foreach(var n in new[]{"FlipX","FlipZ"}) if(!ac.parameters.Any(p=>p.name==n)) ac.AddParameter(n,AnimatorControllerParameterType.Float); if(!ac.parameters.Any(p=>p.name=="Flip")) ac.AddParameter("Flip",AnimatorControllerParameterType.Trigger);
+    var f=ac.layers[0].stateMachine; var st=f.states.FirstOrDefault(s=>s.state.name=="Flip").state; if(st==null){ st=ac.CreateBlendTreeInController("Flip",out var nb,0); var jump=f.states.First(s=>s.state.name=="Jump").state; var move=f.states.First(s=>s.state.name=="Move").state;
+      var a=f.AddAnyStateTransition(st); a.AddCondition(AnimatorConditionMode.If,0,"Flip"); a.duration=.05f; a.hasFixedDuration=true; a.hasExitTime=false; a.canTransitionToSelf=false;
+      var l=st.AddTransition(move); l.AddCondition(AnimatorConditionMode.If,0,"Grounded"); l.duration=.1f; l.hasFixedDuration=true; l.hasExitTime=false; var j=st.AddTransition(jump); j.hasExitTime=true; j.exitTime=.97f; j.duration=.1f; j.hasFixedDuration=true; }
+    var bt=(BlendTree)st.motion; bt.blendType=BlendTreeType.SimpleDirectional2D; bt.blendParameter="FlipX"; bt.blendParameterY="FlipZ"; bt.children=new ChildMotion[0]; foreach(var (c,x,z) in clips) bt.AddChild(c,new Vector2(x,z)); EditorUtility.SetDirty(bt); EditorUtility.SetDirty(ac); AssetDatabase.SaveAssets(); Debug.Log("FLIP_DONE"); } }

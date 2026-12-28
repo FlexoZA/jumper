@@ -1,0 +1,28 @@
+using UnityEditor; using UnityEditor.SceneManagement; using UnityEngine; using UnityEngine.Rendering; using UnityEngine.Rendering.Universal; using System.Linq;
+// Sky, sun, haze and post-processing.
+public static class LookBuild { const string L="Assets/ThirdPerson/Look";
+  static Color C(int h)=>new Color32((byte)(h>>16),(byte)(h>>8),(byte)h,255);
+  static Texture2D Tex(string n,int size,TextureWrapMode v){ var i=(TextureImporter)AssetImporter.GetAtPath(L+"/"+n); i.sRGBTexture=false; i.maxTextureSize=size; i.wrapModeU=TextureWrapMode.Repeat; i.wrapModeV=v; i.filterMode=FilterMode.Trilinear; i.anisoLevel=4; i.mipmapEnabled=true; i.npotScale=TextureImporterNPOTScale.None; i.textureCompression=TextureImporterCompression.CompressedHQ; i.SaveAndReimport(); return AssetDatabase.LoadAssetAtPath<Texture2D>(L+"/"+n); }
+  static X Add<X>(VolumeProfile p) where X:VolumeComponent { var x=p.Add<X>(false); x.name=typeof(X).Name; AssetDatabase.AddObjectToAsset(x,p); return x; }
+  public static void Run(){ AssetDatabase.Refresh();
+    var m=AssetDatabase.LoadAssetAtPath<Material>(L+"/AnimeSky.mat"); if(m==null){ m=new Material(Shader.Find("ThirdPerson/Anime Sky")); AssetDatabase.CreateAsset(m,L+"/AnimeSky.mat"); }
+    m.SetTexture("_Ring",Tex("CloudRing.png",8192,TextureWrapMode.Clamp)); m.SetTexture("_Sea",Tex("CloudSea.png",1024,TextureWrapMode.Repeat)); m.SetFloat("_Streaks",.09f); m.SetColor("_CloudLight",new Color(1.12f,1.11f,1.08f)); EditorUtility.SetDirty(m);
+    // Glow that only adds light vanishes in front of a bright sky, so flames and sparks now cover what is behind them.
+    foreach(var n in new[]{"Fireball/Flame","Fireball/Spark","GroundPound/ElectricGlow","Rival/Materials/LightningSpark"}){ var q=AssetDatabase.LoadAssetAtPath<Material>("Assets/ThirdPerson/"+n+".mat"); if(!q.HasProperty("_Blend")) Debug.LogError("no blend "+n); q.SetFloat("_Blend",10); EditorUtility.SetDirty(q); }
+    var gr=AssetDatabase.LoadAssetAtPath<Material>("Assets/ThirdPerson/Materials/Ground.mat"); gr.SetColor("_BaseColor",new Color(.42f,.6f,.36f)); EditorUtility.SetDirty(gr);
+    var f=L+"/AnimeLook.asset"; var p=AssetDatabase.LoadAssetAtPath<VolumeProfile>(f); if(p==null){ p=ScriptableObject.CreateInstance<VolumeProfile>(); AssetDatabase.CreateAsset(p,f); }
+    foreach(var o in AssetDatabase.LoadAllAssetsAtPath(f).Where(o=>o!=p)) Object.DestroyImmediate(o,true); p.components.Clear();
+    var t=Add<Tonemapping>(p); t.mode.Override(TonemappingMode.Neutral);
+    var b=Add<Bloom>(p); b.threshold.Override(1.05f); b.intensity.Override(.55f); b.scatter.Override(.6f); b.tint.Override(C(0xFFF6EA)); b.highQualityFiltering.Override(true);
+    var c=Add<ColorAdjustments>(p); c.postExposure.Override(.1f); c.contrast.Override(10); c.saturation.Override(16);
+    var s=Add<ShadowsMidtonesHighlights>(p); s.shadows.Override(new Vector4(.94f,.97f,1.08f,0)); s.highlights.Override(new Vector4(1.03f,1.01f,.96f,0));
+    var v=Add<Vignette>(p); v.color.Override(C(0x101C40)); v.intensity.Override(.2f); v.smoothness.Override(.45f);
+    EditorUtility.SetDirty(p); AssetDatabase.SaveAssets();
+    var sc=EditorSceneManager.OpenScene("Assets/ThirdPerson/ThirdPerson.unity");
+    var l=GameObject.Find("Directional Light").GetComponent<Light>(); l.transform.rotation=Quaternion.Euler(44,-38,0); l.useColorTemperature=false; l.color=C(0xFFF1DA); l.intensity=1.75f; l.shadows=LightShadows.Soft; l.shadowStrength=.92f;
+    RenderSettings.sun=l; RenderSettings.skybox=m; RenderSettings.ambientMode=AmbientMode.Trilight; RenderSettings.ambientSkyColor=C(0xA9C8F2); RenderSettings.ambientEquatorColor=C(0x9DB4DC); RenderSettings.ambientGroundColor=C(0x8A93A8); RenderSettings.reflectionIntensity=0;
+    RenderSettings.fog=true; RenderSettings.fogMode=FogMode.Linear; RenderSettings.fogColor=C(0xBFE0F8); RenderSettings.fogStartDistance=18; RenderSettings.fogEndDistance=130;
+    GameObject.Find("Global Volume").GetComponent<Volume>().sharedProfile=p;
+    var d=Object.FindAnyObjectByType<Camera>().GetUniversalAdditionalCameraData(); d.renderPostProcessing=true; d.antialiasing=AntialiasingMode.SubpixelMorphologicalAntiAliasing; d.antialiasingQuality=AntialiasingQuality.High; d.dithering=true;
+    EditorSceneManager.MarkSceneDirty(sc); EditorSceneManager.SaveScene(sc); AssetDatabase.SaveAssets(); Debug.Log("LOOK_DONE"); }
+}

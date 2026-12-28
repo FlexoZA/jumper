@@ -1,0 +1,125 @@
+using System.Collections;
+using UnityEngine;
+
+/// <summary>
+/// Health for the player and the rival. At zero the character is knocked out,
+/// and after a few seconds he is back at his starting place with full health.
+/// </summary>
+public class Health : MonoBehaviour
+{
+    public float maxHealth = 100f;
+    [Tooltip("Seconds on the ground before coming back.")]
+    public float respawnDelay = 3f;
+    [Tooltip("Seconds after coming back in which he cannot be hurt.")]
+    public float safeTime = 1.5f;
+    [Tooltip("Falling below this height also brings him back.")]
+    public float lowestHeight = -15f;
+
+    [Header("References")]
+    public ThirdPersonController controller;
+    public Animator animator;
+    public Renderer body;
+    [Tooltip("The coloured part of the health bar.")]
+    public RectTransform barFill;
+    [Tooltip("Optional message that shows while knocked out.")]
+    public GameObject knockedOutMessage;
+
+    [Header("Sound")]
+    public AudioSource soundSource;
+    public SoundSet hitSound;
+
+    public float Current { get; private set; }
+    public bool IsDown { get; private set; }
+    /// <summary>When he was last hurt, in game time.</summary>
+    public float LastHitTime { get; private set; } = -100f;
+
+    static readonly int Down = Animator.StringToHash("Down");
+    static readonly int Flash = Shader.PropertyToID("_Flash");
+    Vector3 startPosition;
+    Quaternion startRotation;
+    MaterialPropertyBlock look;
+    float safeUntil, nextSmallSound;
+
+    void Awake()
+    {
+        startPosition = transform.position;
+        startRotation = transform.rotation;
+        look = new MaterialPropertyBlock();
+        Current = maxHealth;
+        ShowHealth();
+        if (knockedOutMessage != null) knockedOutMessage.SetActive(false);
+    }
+
+    public void TakeHit(float damage, Vector3 push)
+    {
+        if (IsDown || Time.time < safeUntil) return;
+        hitSound.Play(soundSource);
+        Hurt(damage, push);
+    }
+
+    /// <summary>One of many light hits quickly after each other, from a barrage or a beam. Not every one makes a sound.</summary>
+    public void TakeSmallHit(float damage, Vector3 push)
+    {
+        if (IsDown || Time.time < safeUntil) return;
+        if (Time.time >= nextSmallSound)
+        {
+            nextSmallSound = Time.time + 0.35f;
+            hitSound.Play(soundSource, 0.7f);
+        }
+        Hurt(damage, push);
+    }
+
+    void Hurt(float damage, Vector3 push)
+    {
+        Current = Mathf.Max(0f, Current - damage);
+        LastHitTime = Time.time;
+        controller.Push(push);
+        ShowHealth();
+        if (Current <= 0f) StartCoroutine(KnockedOut());
+    }
+
+    IEnumerator KnockedOut()
+    {
+        IsDown = true;
+        controller.Frozen = true;
+        animator.SetBool(Down, true);
+        if (knockedOutMessage != null) knockedOutMessage.SetActive(true);
+
+        yield return new WaitForSeconds(respawnDelay);
+        ComeBack();
+    }
+
+    void ComeBack()
+    {
+        controller.Teleport(startPosition, startRotation);
+        controller.Frozen = false;
+        animator.SetBool(Down, false);
+        if (knockedOutMessage != null) knockedOutMessage.SetActive(false);
+        Current = maxHealth;
+        IsDown = false;
+        safeUntil = Time.time + safeTime;
+        ShowHealth();
+    }
+
+    void Update()
+    {
+        if (transform.position.y < lowestHeight)
+        {
+            StopAllCoroutines();
+            ComeBack();
+        }
+
+        // Flash red when hurt, and blink white while he cannot be hurt.
+        float hurt = Mathf.Clamp01(1f - (Time.time - LastHitTime) / 0.25f);
+        Color flash = new Color(1f, 0.25f, 0.2f, hurt * 0.75f);
+        if (Time.time < safeUntil)
+            flash = new Color(1f, 1f, 1f, 0.35f + 0.35f * Mathf.Sin(Time.time * 20f));
+        look.SetColor(Flash, flash);
+        body.SetPropertyBlock(look);
+    }
+
+    void ShowHealth()
+    {
+        if (barFill != null) barFill.anchorMax = new Vector2(Current / maxHealth, 1f);
+    }
+}
