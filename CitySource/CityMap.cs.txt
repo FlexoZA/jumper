@@ -1,0 +1,153 @@
+using System; using System.Collections.Generic; using System.Linq; using UnityEditor; using UnityEditor.SceneManagement; using UnityEngine; using UnityEngine.Rendering; using UnityEngine.Rendering.Universal;
+using V3 = UnityEngine.Vector3; using R = System.Random;
+
+/// <summary>
+/// Lays out the first version of the city in Assets/City/City.unity, starting from a copy of the arena scene.
+/// Careful: running this again throws away everything that was changed in that scene by hand.
+/// </summary>
+public static class CityMap
+{
+    public const string ScenePath = "Assets/City/City.unity"; const string Old = "Assets/ThirdPerson/ThirdPerson.unity";
+    const float Kerb = .12f, Edge = 60;
+    static Transform city; static readonly Dictionary<string, Transform> groups = new(); static R r;
+    static Color C(int h) => new Color32((byte)(h >> 16), (byte)(h >> 8), (byte)h, 255);
+    static float F(float a, float b) => a + (float)r.NextDouble() * (b - a);
+
+    static Transform Group(string n) { if (groups.TryGetValue(n, out var t) && t) return t; t = new GameObject(n).transform; t.SetParent(city, false); return groups[n] = t; }
+    static readonly Dictionary<string, GameObject> prefabs = new();
+    static GameObject P(string group, string prefab, float x, float z, float turn = 0, float y = 0, float tiltX = 0, float tiltZ = 0, float scale = 1)
+    {
+        if (!prefabs.TryGetValue(prefab, out var a) || a == null) { a = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets/City/Prefabs" }).Select(AssetDatabase.GUIDToAssetPath).Where(p => System.IO.Path.GetFileNameWithoutExtension(p) == prefab).Select(AssetDatabase.LoadAssetAtPath<GameObject>).FirstOrDefault(); if (a == null) throw new Exception("no such prefab " + prefab); prefabs[prefab] = a; }
+        var g = (GameObject)PrefabUtility.InstantiatePrefab(a, Group(group)); g.transform.SetPositionAndRotation(new V3(x, y, z), Quaternion.Euler(tiltX, turn, tiltZ)); if (scale != 1) g.transform.localScale = V3.one * scale; return g;
+    }
+
+    public static void Run()
+    {
+        ShaderUtil.allowAsyncCompilation = false; r = new R(8); groups.Clear(); prefabs.Clear();
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) == null) AssetDatabase.CopyAsset(Old, ScenePath);
+        var sc = EditorSceneManager.OpenScene(ScenePath); foreach (var n in new[] { "Environment", "City" }) { var o = GameObject.Find(n); if (o) UnityEngine.Object.DestroyImmediate(o); }
+        city = new GameObject("City").transform; var area = city.gameObject.AddComponent<WalkableArea>(); area.size = new V3(124, 40, 124);
+        Ground(); Buildings(); HighwayRoad(); Climbing(); Streets(); Physics.SyncTransforms(); Scatter(); Around(); Look(); Effects(); Characters();
+        EditorSceneManager.MarkSceneDirty(sc); EditorSceneManager.SaveScene(sc); AssetDatabase.SaveAssets(); Debug.Log("MAP_DONE " + city.GetComponentsInChildren<MeshRenderer>().Length + " objects");
+    }
+
+    static void Ground()
+    {
+        var b = new Maker(700) { rnd = .1f }; Color road = C(0xA7A2A4), pave = C(0xBDB5AA), dust = C(0xA2958A);
+        for (int i = -6; i < 6; i++) for (int j = -6; j < 6; j++) b.Face(V3.up, Mt.Asphalt, road, new(i * 12, 0, j * 12), new(i * 12 + 12, 0, j * 12), new(i * 12 + 12, 0, j * 12 + 12), new(i * 12, 0, j * 12 + 12));
+        b.Collide(new(0, -.5f, 0), new(144, 1, 144)); foreach (var (x, z, w, d) in new[] { (0f, 236f, 640f, 328f), (0, -236, 640, 328), (196, 0, 248, 144), (-196, 0, 248, 144) }) b.Face(V3.up, Mt.Dirt, dust, new(x - w / 2, -.02f, z - d / 2), new(x + w / 2, -.02f, z - d / 2), new(x + w / 2, -.02f, z + d / 2), new(x - w / 2, -.02f, z + d / 2));
+        void Block(float x0, float z0, float x1, float z1) { b.Box(new((x0 + x1) / 2, Kerb / 2 - .1f, (z0 + z1) / 2), new(x1 - x0, Kerb + .2f, z1 - z0), Mt.Paving, pave, collide: true); foreach (var (x, z, w, d) in new[] { ((x0 + x1) / 2, z0 + .1f, x1 - x0, .24f), ((x0 + x1) / 2, z1 - .1f, x1 - x0, .24f), (x0 + .1f, (z0 + z1) / 2, .24f, z1 - z0), (x1 - .1f, (z0 + z1) / 2, .24f, z1 - z0) }) b.Box(new(x, Kerb / 2, z), new(w, Kerb + .012f, d), Mt.Concrete, C(0xDAD5CA)); Patch(x0 + 3, z0 + 3, x1 - 3, z1 - 3, Kerb + .006f, Mt.Dirt, dust); }
+        void Patch(float x0, float z0, float x1, float z1, float y, Mt m, Color k) { int n = 24; V3 m0 = new((x0 + x1) / 2, y, (z0 + z1) / 2); V3 E(int i) { float t = (i % n) / (float)n * 4; int s = (int)t; t -= s; V3 q = s == 0 ? new(Mathf.Lerp(x0, x1, t), y, z0) : s == 1 ? new(x1, y, Mathf.Lerp(z0, z1, t)) : s == 2 ? new(Mathf.Lerp(x1, x0, t), y, z1) : new(x0, y, Mathf.Lerp(z1, z0, t)); return q + (m0 - q).normalized * (.9f * Mathf.PerlinNoise(i % n * .7f + x0, z0 + 200)); } for (int i = 0; i < n; i++) b.Face(V3.up, m, k, m0, E(i), E(i + 1)); }
+        Patch(-24, -22, 24, 22, .008f, Mt.Paving, C(0xCBC1B2)); // the square in the middle
+        Block(-59, 24, -9, 59); Block(9, 24, 34, 59); Block(-59, -59, -9, -24); Block(9, -59, 35, -24); Block(-59, 9, -28, 24); Block(-59, -24, -28, -9); Block(44.8f, 8, 59, 59); Block(46, -59, 59, -8);
+        var made = b.Save("Ground", "City Ground"); var g = (GameObject)PrefabUtility.InstantiatePrefab(made, Group("Ground")); g.transform.position = V3.zero;
+        for (float z = 25; z < 58; z += 4.4f) foreach (int s in new[] { -1, 1 }) P("Ground", "Road Line", 0, s * z); for (float x = 27; x < 58; x += 4.4f) foreach (int s in new[] { -1, 1 }) if (s < 0 || x < 35 || x > 46) P("Ground", "Road Line", s * x, 0, 90);
+        P("Ground", "Zebra Crossing", 0, 24.2f); P("Ground", "Zebra Crossing", 0, -24.2f); P("Ground", "Zebra Crossing", -26.4f, 0, 90); P("Ground", "Zebra Crossing", 26.4f, 0, 90);
+    }
+
+    static void Buildings()
+    {
+        const string g = "Buildings"; const float y = Kerb;
+        P(g, "Office Ruin", -24, 36, 0, y); P(g, "Apartment Ruin", 21, 35, 0, y); P(g, "Brick Block", 16, -41, 0, y); P(g, "Plaster Block", 30.5f, -41, 0, y);
+        P(g, "Brick Block", 50, 7, 0, y); P(g, "Corner Shop", -18, -32, 180, y); P(g, "Small Shop", -30.5f, -31.5f, 180, y); P(g, "Town House", -51, 44, -90, y); P(g, "Town House", 21, 52, 90, y); P(g, "Town House", 53, 36, 90, y); P(g, "Small Shop", 53, -26, 90, y); P(g, "Corner Shop", -50, 16.5f, -90, y); P(g, "Small Shop", -20, -50, 0, y);
+        // Around the edge.
+        const string e = "Edge Of Town"; void N(string n, float at) { P(e, n, at, 66.2f, 0, 0); } void S(string n, float at) => P(e, n, at, -66.2f, 180); void E(string n, float at) => P(e, n, 66.2f, at, 90); void W(string n, float at) => P(e, n, -66.2f, at, -90);
+        N("Tall Tower", -52); N("Tall Flats", -33.5f); N("Tall Bricks", -14); N("Tall Tower", 15); N("Town House", 28); N("Tall Flats", 57);
+        S("Tall Flats", -50); S("Tall Bricks", -30.5f); S("Tall Tower", -13); S("Tall Flats", 17); S("Town House", 31); S("Tall Bricks", 56);
+        E("Tall Flats", 48); E("Tall Tower", 29.5f); E("Tall Bricks", 12); E("Tall Flats", -18); E("Tall Bricks", -37.5f); E("Tall Tower", -55);
+        W("Tall Bricks", 49); W("Tall Flats", 29.5f); W("Tall Tower", 11); W("Tall Bricks", -17); W("Tall Flats", -36.5f); W("Tall Tower", -55);
+        foreach (int s in new[] { -1, 1 }) { P(e, "Rubble Hill", 0, s * 61, 0, 0); P(e, "Rubble Hill", s * 61, s < 0 ? -2.5f : -3, 90, 0); P(e, "Rubble Large", 40, s * 61, 30, 0); P(e, "Rubble Large", 44.5f, s * 60.5f, 110, 0); }
+        // Nobody gets past the edge, however high he climbs.
+        var stop = new GameObject("Invisible Walls"); stop.transform.SetParent(Group(e), false); foreach (int s in new[] { -1, 1 }) { var a = stop.AddComponent<BoxCollider>(); a.center = new(s * (Edge + 1), 30, 0); a.size = new(1, 62, 124); a = stop.AddComponent<BoxCollider>(); a.center = new(0, 30, s * (Edge + 1)); a.size = new(124, 62, 1); }
+    }
+
+    static void HighwayRoad()
+    {
+        const string g = "Highway"; const float x = 40, y = 6;
+        foreach (float z in new[] { -77f, -63, -49, -35, -21, 35, 49, 63, 77 }) P(g, "Highway Deck", x, z, 0, y); P(g, "Highway Broken End", x, -7, 0, y); P(g, "Highway Broken End", x, 21, 180, y);
+        foreach (float z in new[] { -70f, -56, -42, -28, -14, 28, 42, 56, 70 }) P(g, "Highway Pillar", x, z);
+        P(g, "Highway Fallen Piece", x, 10.8f, 0, 3.07f, -28.5f, 0); // a way up
+        P(g, "Rubble Large", x + 1, 15.5f, 40, 0, scale: .8f); P(g, "Rubble Medium", x - 2, -2.5f, 70); P(g, "Slab", x + 2.6f, -1.5f, 25, .7f, 14, 8);
+        P(g, "Car Burnt", 38, -30, 97, y); P(g, "Car Blue", 42.2f, -18, 84, y); P(g, "Car Yellow", 38.2f, 38, -86, y); P(g, "Bus", 41.6f, 51, 82, y); P(g, "Truck", 41.8f, -47, 94, y); P(g, "Road Barrier", 38.4f, -8, 4, y); P(g, "Road Barrier", 41.4f, 27, -7, y); P(g, "Crate", 37.4f, -38, 12, y); P(g, "Rubble Small", 37.6f, 29.5f, 0, y); P(g, "Rubble Small", 42.6f, -36, 0, y);
+    }
+
+    static void Climbing()
+    {
+        const string g = "Climbing And Wall Running";
+        // West: a yard with tall walls beside each other, and containers to end up on.
+        P(g, "Run Wall Bricks", -47, -30, 90, Kerb); P(g, "Run Wall Concrete", -41.8f, -39, 90, Kerb); P(g, "Run Wall Painted", -47, -48.5f, 90, Kerb); P(g, "Container Teal", -41, -52.5f, 90, Kerb); P(g, "Container Orange", -38.2f, -52.3f, 90, Kerb); P(g, "Container Orange", -39.6f, -53.2f, 84, Kerb + 2.6f);
+        P(g, "Stairs", -53.5f, -28, 90, Kerb); P(g, "Climb Wall", -53, -40, 0, Kerb); P(g, "Scaffold", -55, -50, 90, Kerb); P(g, "Crate", -50, -53, 20, Kerb); P(g, "Crate", -51.4f, -53.4f, 0, Kerb); P(g, "Crate", -50.7f, -53.2f, 40, Kerb + 1.2f);
+        // North west: containers, and a facade that fell against the office.
+        P(g, "Container Open", -46, 33, 5, Kerb); P(g, "Container Teal", -46.4f, 29.6f, 0, Kerb); P(g, "Container Orange", -45, 31.3f, 80, Kerb + 2.6f); P(g, "Crate", -42, 28.6f, 15, Kerb);
+        // Around the square: walls to jump on, and to hide behind.
+        P(g, "Window Wall", -19, 17, 8); P(g, "Run Wall Painted", 21, -4, 90); P(g, "Run Wall Bricks", 15.8f, 6, 90); P(g, "Brick Wall", -20.5f, -8, 80); P(g, "Low Wall", -9, -17, 10); P(g, "Low Wall", 11, 16.5f, -20); P(g, "Climb Wall", 12.5f, -16.5f, 12); P(g, "Climb Wall", -12, 9, 60); P(g, "Block", 7.5f, -8.5f, 30, -.1f); P(g, "Block", -15, -1.5f, 80, -.1f); P(g, "Slab", -14, -12.5f, 40, 1, -14, 3); P(g, "Rubble Small", -14.7f, -14.7f, 40, 0, scale: 1.3f);
+        P(g, "Big Pipe", 17, 14.5f, 25, 1.33f); P(g, "Stairs", -6, 19.5f, 180); P(g, "Billboard", 26.5f, 14, 62, 0); P(g, "Crate", 8.5f, -10.6f, 0); 
+        // Streets: ways up to the roofs.
+        P(g, "Dumpster", 22.4f, -35.5f, 90, Kerb); P(g, "Crate", 25.4f, -46, 8, Kerb); P(g, "Dumpster", -24.8f, -33, 88, Kerb); P(g, "Crate", -11, -35, 10, Kerb); P(g, "Steel Beam", -24.4f, -29.8f, 0, 3.95f + Kerb, 0, -1); P(g, "Scaffold", 11.6f, 46.4f, 90, Kerb); P(g, "Fallen Facade", -3.2f, 36, -90, 1.9f, -13, 0); P(g, "Window Wall", 53, 21.5f, 90, Kerb); P(g, "Brick Wall", 53, -14, 0, Kerb); P(g, "Container Teal", 53, -42, 82, Kerb); P(g, "Container Open", 52.6f, -50, 10, Kerb); P(g, "Water Tank", 52, 53, 0, Kerb); P(g, "Run Wall Concrete", -35, -14, 5, Kerb); P(g, "Climb Wall", -40, -19, 85, Kerb); P(g, "Big Pipe", -44, -4, 15, 1.33f); P(g, "Brick Wall", -36, 14, 0, Kerb); P(g, "Low Wall", -36, 20, 80, Kerb);
+    }
+
+    static void Streets()
+    {
+        const string g = "Streets"; P(g, "Broken Monument", 0, 5);
+        P(g, "Bus", -34, 3.5f, 28, .02f); P(g, "Car Red", 4, 29, 78); P(g, "Car Burnt", -3.4f, 47, 20); P(g, "Car Blue", -17, -20.5f, 12); P(g, "Car Yellow", 24, -13, -35); P(g, "Car Red", 31, 3, 8); P(g, "Car Burnt", 32, -4.5f, 200); P(g, "Car Blue", 2.8f, -34, 96); P(g, "Car Burnt", -3, -45, 60); P(g, "Truck", 4.5f, -52, 75); P(g, "Car Yellow", -52, 4, 175); P(g, "Car Red", -49, -7, 20); P(g, "Car Blue", 50, 0, 160); P(g, "Car Burnt", 1.5f, 40, 88, .75f, 0, 180 - 8); 
+        foreach (var (x, z, t, bent) in new[] { (-10.2f, 25.5f, 200f, true), (10.2f, 25.5f, -20, false), (-10.2f, -25.5f, 160, false), (10.2f, -25.5f, 20, true), (-27, 10.4f, 110, false), (-27, -10.4f, 250, true), (10.2f, 45, 180, true), (-10.2f, 50, 0, false), (-10.2f, -47, 0, true), (10, -56, 180, false), (47.5f, -10, 180, false), (47.5f, 20.5f, 190, true), (-44, 10.2f, 90, false), (-41, -10.2f, 270, false) }) P(g, bent ? "Street Lamp Bent" : "Street Lamp", x, z, t);
+        P(g, "Traffic Light", 8, 23, 180); P(g, "Traffic Light", -8, -23, 0); P(g, "Traffic Light", -25, 7.5f, 100); P(g, "Traffic Light", 28, -8, -80, .1f, 0, -9);
+        foreach (var (x, z) in new[] { (-33f, 10.6f), (-54, 10.6f), (-11, 57), (12, 57), (34, 26) }) P(g, "Power Pole", x, z, F(-20, 20), 0, F(-5, 5), F(-6, 3));
+        foreach (var (x, z, t) in new[] { (-3f, 25.5f, 8f), (1.2f, 26.6f, -14), (4.2f, -27, 5), (-26.5f, -4, 82), (-27.4f, 3.6f, 100), (6, 10.5f, 40), (-9, -4, 70), (29, 7, 95), (-2, -20.5f, 3), (22, 21, 30) }) P(g, "Road Barrier", x, z, t);
+        P(g, "Hole In Road 1", 3, 33.5f, 20); P(g, "Hole In Road 2", -3, -29, 70); P(g, "Hole In Road 1", -41, 4.5f, 130, 0, 0, 0, 1.2f); P(g, "Hole In Road 2", 8, 18.5f, 0); P(g, "Hole In Road 1", -6, -11, 200, 0, 0, 0, .8f);
+        const string q = "Rubble"; P(q, "Rubble Large", -13, 42, 60); P(q, "Rubble Medium", -16, 26.5f, 0, .05f); P(q, "Rubble Medium", 29, 42, 90, .05f); P(q, "Rubble Large", 12.8f, 28, 20, 0, 0, 0, .9f); P(q, "Rubble Medium", 9, -28, 60); P(q, "Rubble Long", -22, 10.5f, 60); P(q, "Rubble Long", 23.5f, -21, 10); P(q, "Rubble Medium", -31, -21, 0, .05f); P(q, "Rubble Large", 56, -4, 0); P(q, "Rubble Medium", -55, 28, 0); P(q, "Rubble Long", -7.5f, -42, 85); P(q, "Rubble Medium", -47, -20, 30, .05f); P(q, "Rubble Large", 31, 53, 0); P(q, "Rubble Medium", -34, 50, 0, .05f); P(q, "Rubble Large", -28, 55, 80); P(q, "Rubble Medium", -34, -52, 45, .05f); P(q, "Rubble Medium", 23.6f, -54.5f, 45, .05f); P(q, "Slab", 7, 41.5f, 60, .5f, 9, -8); P(q, "Block", 29.5f, -20.5f, 0, -.1f);
+    }
+
+    /// <summary>Small things on free spots, so it does not look tidy.</summary>
+    static void Scatter()
+    {
+        string[] small = { "Scattered Stones 1", "Scattered Stones 2", "Scattered Stones 1", "Rubble Small", "Cone", "Tyres", "Scattered Stones 2", "Crate", "Cone", "Hydrant" }; int put = 0;
+        for (int i = 0; i < 900 && put < 120; i++)
+        {
+            float x = F(-57, 57), z = F(-57, 57); if (Mathf.Abs(x) < 8 && z < -6 && z > -20) continue; string n = small[r.Next(small.Length)]; bool flat = n.StartsWith("Scat"); float room = flat ? 1.5f : 1.3f;
+            if (!Physics.Raycast(new V3(x, 40, z), V3.down, out var hit, 60) || hit.point.y > .3f || Physics.CheckBox(new V3(x, hit.point.y + 1.1f, z), new V3(room, .9f, room))) continue;
+            P("Small Things", n, x, z, F(0, 360), hit.point.y); put++; Physics.SyncTransforms();
+        }
+    }
+
+    static void Around()
+    {
+        for (int ring = 0; ring < 2; ring++) for (int i = 0; i < (ring == 0 ? 15 : 22); i++) { float w = (i + F(.1f, .9f)) * 360f / (ring == 0 ? 15 : 22), q = ring == 0 ? F(108, 124) : F(150, 185); V3 p = Quaternion.Euler(0, w, 0) * V3.forward * q; P("Skyline", "Skyline Tower " + r.Next(1, 6), p.x, p.z, w + F(-20, 20), -1, F(-3, 3), F(-3, 3), ring == 0 ? F(.75f, 1) : F(1, 1.35f)); }
+        foreach (var m in Group("Skyline").GetComponentsInChildren<MeshRenderer>()) { m.shadowCastingMode = ShadowCastingMode.Off; }
+    }
+
+    static T Copy<T>(string from, string to) where T : UnityEngine.Object { if (AssetDatabase.LoadAssetAtPath<T>(to) == null) AssetDatabase.CopyAsset(from, to); return AssetDatabase.LoadAssetAtPath<T>(to); }
+    static void Look()
+    {
+        Maker.Directory("Assets/City/Look"); var m = Copy<Material>("Assets/ThirdPerson/Look/AnimeSky.mat", "Assets/City/Look/CitySky.mat");
+        m.SetColor("_TopColor", C(0x4F7FB5)); m.SetColor("_MiddleColor", C(0x9DBBCB)); m.SetColor("_HorizonColor", C(0xF0CFA2)); m.SetColor("_CloudLight", new Color(1.08f, .96f, .82f)); m.SetColor("_CloudMiddle", C(0xE3C3A6)); m.SetColor("_CloudShade", C(0xA795A3)); m.SetColor("_SunColor", new Color(3.2f, 2.5f, 1.6f)); m.SetFloat("_SunGlow", .6f); EditorUtility.SetDirty(m);
+        var l = GameObject.Find("Directional Light").GetComponent<Light>(); l.transform.rotation = Quaternion.Euler(36, -52, 0); l.color = C(0xFFDFB4); l.intensity = 1.7f; l.shadowStrength = 1;
+        RenderSettings.skybox = m; RenderSettings.sun = l; RenderSettings.ambientSkyColor = C(0xC3CBD8); RenderSettings.ambientEquatorColor = C(0xBBAFAF); RenderSettings.ambientGroundColor = C(0xB09A86); RenderSettings.fog = true; RenderSettings.fogMode = FogMode.Linear; RenderSettings.fogColor = C(0xE6D0B4); RenderSettings.fogStartDistance = 30; RenderSettings.fogEndDistance = 330;
+        var p = Copy<VolumeProfile>("Assets/ThirdPerson/Look/AnimeLook.asset", "Assets/City/Look/CityLook.asset"); if (p.TryGet<ColorAdjustments>(out var c)) { c.contrast.Override(14); c.saturation.Override(12); c.postExposure.Override(.08f); } EditorUtility.SetDirty(p); GameObject.Find("Global Volume").GetComponent<Volume>().sharedProfile = p;
+    }
+
+    // ---------------------------------------------------------------- smoke, fire and ash
+
+    static ParticleSystem Particles(string n, V3 p, Material mat, int max, float rate, (float, float) life, (float, float) size, (float, float) speed, Color a, Color b)
+    {
+        var g = new GameObject(n); g.transform.SetParent(Group("Smoke And Fire"), false); g.transform.localPosition = p; var ps = g.AddComponent<ParticleSystem>(); ps.Stop(); var m = ps.main; m.maxParticles = max; m.startLifetime = new(life.Item1, life.Item2); m.startSize = new(size.Item1, size.Item2); m.startSpeed = new(speed.Item1, speed.Item2); m.startRotation = new(0, 6.28f); m.startColor = new(a, b); m.prewarm = true; m.loop = true; m.simulationSpace = ParticleSystemSimulationSpace.World; var e = ps.emission; e.rateOverTime = rate; var q = g.GetComponent<ParticleSystemRenderer>(); q.sharedMaterial = mat; q.shadowCastingMode = ShadowCastingMode.Off; q.receiveShadows = false; q.maxParticleSize = 4; return ps;
+    }
+    static void Fade(ParticleSystem ps, params (float t, float a)[] k) { var c = ps.colorOverLifetime; c.enabled = true; var g = new Gradient(); g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) }, k.Select(q => new GradientAlphaKey(q.a, q.t)).ToArray()); c.color = g; }
+    static void Effects()
+    {
+        var mp = "Assets/City/Materials/Smoke.mat"; var smoke = AssetDatabase.LoadAssetAtPath<Material>(mp); if (smoke == null) { smoke = new Material(Shader.Find("City/Smoke")); AssetDatabase.CreateAsset(smoke, mp); } smoke.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/City/Textures/Smoke.png")); EditorUtility.SetDirty(smoke);
+        var flame = AssetDatabase.LoadAssetAtPath<Material>("Assets/ThirdPerson/Fireball/Flame.mat");
+        void Column(float x, float y, float z, float k) { var s = Particles("Smoke Column", new(x, y, z), smoke, 60, 2.6f, (15, 19), (4 * k, 7 * k), (2.4f * k, 3.2f * k), new Color(.30f, .27f, .28f, .8f), new Color(.42f, .38f, .37f, .75f)); var h = s.shape; h.shapeType = ParticleSystemShapeType.Cone; h.angle = 5; h.radius = 1.2f * k; h.rotation = new(-90, 0, 0); var g = s.sizeOverLifetime; g.enabled = true; g.size = new(1, AnimationCurve.Linear(0, .45f, 1, 2.6f)); var w = s.velocityOverLifetime; w.enabled = true; w.space = ParticleSystemSimulationSpace.World; w.x = new(1.1f * k); w.y = new(0f); w.z = new(.5f * k); var o = s.rotationOverLifetime; o.enabled = true; o.z = new(-.12f, .12f); Fade(s, (0, 0), (.08f, .9f), (.55f, .55f), (1, 0)); }
+        Column(-72, 14, 40, 1.5f); Column(78, 10, 62, 1.7f); Column(-34, 12, -92, 1.8f); Column(95, 20, -48, 2);
+        void Fire(float x, float y, float z, float k) { var s = Particles("Fire", new(x, y, z), flame, 40, 16, (.5f, .95f), (.35f * k, .8f * k), (1.2f * k, 2.1f * k), new Color(1, .45f, .1f, .95f), new Color(1, .75f, .25f, .95f)); var h = s.shape; h.shapeType = ParticleSystemShapeType.Cone; h.angle = 8; h.radius = .35f * k; h.rotation = new(-90, 0, 0); var g = s.sizeOverLifetime; g.enabled = true; g.size = new(1, AnimationCurve.Linear(0, 1, 1, .15f)); Fade(s, (0, 0), (.12f, 1), (.7f, .9f), (1, 0)); var l = new GameObject("Glow").AddComponent<Light>(); l.transform.SetParent(s.transform, false); l.transform.localPosition = new(0, 1, 0); l.type = LightType.Point; l.color = new Color(1, .55f, .22f); l.intensity = 6 * k; l.range = 7 * k; l.shadows = LightShadows.None;
+            var u = Particles("Fire Smoke", new(x, y + 1.1f * k, z), smoke, 24, 3, (3.5f, 5), (.7f * k, 1.2f * k), (1.1f, 1.7f), new Color(.25f, .23f, .24f, .6f), new Color(.36f, .33f, .33f, .5f)); h = u.shape; h.shapeType = ParticleSystemShapeType.Cone; h.angle = 7; h.radius = .2f; h.rotation = new(-90, 0, 0); g = u.sizeOverLifetime; g.enabled = true; g.size = new(1, AnimationCurve.Linear(0, .6f, 1, 2.4f)); Fade(u, (0, 0), (.15f, .8f), (1, 0)); }
+        Fire(-3.4f, .9f, 47, 1.1f); Fire(32.6f, .9f, -4.6f, 1.1f); Fire(-14, 1.6f, 41, 1); Fire(38, 6.9f, -30, 1); Fire(-35, .7f, -51.5f, .9f);
+        var ash = Particles("Ash In The Air", new(0, 9, 0), smoke, 700, 45, (12, 16), (.04f, .10f), (0, .1f), new Color(.95f, .88f, .78f, .75f), new Color(.5f, .45f, .43f, .8f)); var sh = ash.shape; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = new(110, 16, 110); var v = ash.velocityOverLifetime; v.enabled = true; v.space = ParticleSystemSimulationSpace.World; v.x = new(.3f, .9f); v.y = new(-.75f, -.35f); v.z = new(-.2f, .5f); var ns = ash.noise; ns.enabled = true; ns.strength = .35f; ns.frequency = .3f; Fade(ash, (0, 0), (.15f, 1), (.85f, 1), (1, 0));
+    }
+
+    static void Characters()
+    {
+        void Put(string n, V3 p) { var g = GameObject.Find(n); if (!g) { Debug.LogError("Exception no " + n); return; } g.transform.position = p; }
+        Put("Player", new(0, 0, -15)); Put("Brawler", new(-5.5f, 0, -5.5f)); Put("Rival", new(9, 0, 1.5f));
+    }
+}

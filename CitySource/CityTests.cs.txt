@@ -1,0 +1,63 @@
+using System; using System.Collections; using System.Collections.Generic; using System.IO; using System.Linq; using NUnit.Framework; using UnityEngine; using UnityEngine.AI; using UnityEngine.InputSystem; using UnityEngine.InputSystem.LowLevel; using UnityEngine.SceneManagement; using UnityEngine.TestTools;
+// Plays the city map with a pretended keyboard, without sound. Copied into Assets/PlayTests of a copy of the project to run.
+public class CityTests
+{
+    Keyboard kb; Transform p, cam; CharacterController cc; ThirdPersonController pc; WallRunner walls; MonoBehaviour look; GameObject rival, brawler;
+    [UnitySetUp] public IEnumerator Up()
+    {
+        UnityEditor.ShaderUtil.allowAsyncCompilation = false; UnityEditor.EditorUtility.audioMasterMute = true; Application.runInBackground = true;
+        var s = InputSystem.settings; s.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus; s.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        HeroSelect.Picked = HeroKind.Fire; var w = System.Diagnostics.Stopwatch.StartNew(); yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/City/City.unity", new LoadSceneParameters(LoadSceneMode.Single)); Debug.Log($"RES loading took {w.ElapsedMilliseconds} ms");
+        kb = InputSystem.AddDevice<Keyboard>(); kb.MakeCurrent(); p = GameObject.FindWithTag("Player").transform; cc = p.GetComponent<CharacterController>(); pc = p.GetComponent<ThirdPersonController>(); walls = p.GetComponent<WallRunner>(); cam = Camera.main.transform; look = cam.GetComponent<ThirdPersonCamera>(); rival = GameObject.Find("Rival"); brawler = GameObject.Find("Brawler");
+        if (!TestContext.CurrentContext.Test.Name.StartsWith("Everybody")) { rival.SetActive(false); brawler.SetActive(false); } Time.captureDeltaTime = 1 / 60f; yield return null;
+    }
+    [UnityTearDown] public IEnumerator Down() { Time.captureDeltaTime = 0; InputSystem.RemoveDevice(kb); yield return null; }
+    void Keys(params Key[] k) => InputSystem.QueueStateEvent(kb, new KeyboardState(k));
+    void Yaw(float y) { typeof(ThirdPersonCamera).GetField("yaw", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(look, y); }
+    IEnumerator Go(float x, float y, float z, float yaw) { Keys(); pc.Teleport(new Vector3(x, y, z), Quaternion.Euler(0, yaw, 0)); Yaw(yaw); for (int i = 0; i < 25; i++) yield return null; }
+    IEnumerator For(float s) { for (float t = 0; t < s; t += Time.deltaTime) yield return null; }
+    void Shot(string n) { var c = Camera.main; var rt = new RenderTexture(1280, 720, 24); c.targetTexture = rt; c.Render(); c.Render(); RenderTexture.active = rt; var t = new Texture2D(1280, 720, TextureFormat.RGB24, false); t.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0); t.Apply(); c.targetTexture = null; RenderTexture.active = null; File.WriteAllBytes(Application.dataPath + "/../" + n + ".jpg", t.EncodeToJPG(88)); }
+
+    /// <summary>Jumps with W held, flips when asked, and says how high he stands afterwards.</summary>
+    IEnumerator Climb(string what, float x, float y, float z, float yaw, float want, bool flip = false)
+    {
+        yield return Go(x, y, z, yaw); float from = p.position.y; Keys(Key.W, Key.Space); yield return For(.12f); Keys(Key.W); if (flip) { yield return For(.15f); Keys(Key.W, Key.Space); yield return For(.05f); Keys(Key.W); }
+        float best = from; for (float t = 0; t < 1.7f; t += Time.deltaTime) { if (pc.IsGrounded) best = Mathf.Max(best, p.position.y); yield return null; } Keys(); yield return For(.3f); Debug.Log($"RES {(best > want - .15f ? "ok  " : "FAIL")} {what}: from {from:F2} to {best:F2}, wanted {want:F2}, stands at {p.position}");
+    }
+    IEnumerator WallRun(string what, float x, float y, float z, float yaw, float run = .7f)
+    {
+        yield return Go(x, y, z, yaw); Keys(Key.W, Key.LeftShift); yield return For(run); Keys(Key.W, Key.LeftShift, Key.Space); yield return For(.1f); Keys(Key.W, Key.LeftShift); float on = 0; Vector3 a = p.position; for (float t = 0; t < 2.6f; t += Time.deltaTime) { if (pc.WallSide != 0) on += Time.deltaTime; yield return null; } Keys(); Debug.Log($"RES {(on > .8f ? "ok  " : "FAIL")} wall run {what}: {on:F2} s on the wall, from {a} to {p.position}");
+    }
+
+    [UnityTest, Timeout(100000)] public IEnumerator Climbing()
+    {
+        yield return Climb("crate", 8.5f, .1f, -12.2f, 0, 1.2f); yield return Climb("container", -41, .3f, -48.3f, 180, 2.72f); yield return Climb("second container", -41.4f, 2.8f, -53, 90, 5.3f);
+        yield return Climb("shop roof from the dumpster", -24.8f, 1.6f, -33, 270, 3.4f); yield return Climb("scaffold", 11.6f, .2f, 50.2f, 180, 2.42f); yield return Climb("scaffold, top", 11.6f, 2.5f, 47.3f, 180, 4.7f); yield return Climb("climb wall", 12.5f, .1f, -18, 12, 1.6f); yield return Climb("bus", -31, .1f, -.5f, -10, 3f, true);
+        float o = -41; foreach (var (n, bx, s) in new[] { ("bricks", 16f + 5.7f, 1), ("plaster", 30.5f - 4.7f, -1) }) { yield return Climb(n + " balcony 1", bx, .2f, o - s * 6.3f, s > 0 ? 0 : 180, 2.72f); yield return Climb(n + " balcony 2", bx, 2.9f, o - s * 3, s > 0 ? 0 : 180, 5.22f); yield return Climb(n + " balcony 3", bx, 5.4f, o + s * .5f, s > 0 ? 0 : 180, 7.72f); yield return Climb(n + " roof", bx, 7.9f, o + s * 3.4f, s > 0 ? -90 : 90, 9.9f); Shot("t_roof_" + n); }
+    }
+    [UnityTest, Timeout(100000)] public IEnumerator WallRunning()
+    {
+        yield return WallRun("yard, bricks", -46.2f, .2f, -21, 180); yield return WallRun("yard, concrete", -42.7f, .2f, -30, 180); yield return WallRun("yard, painted", -46.2f, .2f, -39, 180); yield return WallRun("square, painted", 20.2f, .1f, -14, 0); yield return WallRun("square, bricks", 15, .1f, -4, 0); yield return WallRun("alley, bricks", 21.45f, .2f, -56, 0, .3f); yield return WallRun("shop side", -35.45f, .2f, -40, 0, .5f); yield return WallRun("edge of town", 59.75f, .2f, -30, 180);
+        // Over the gap in the highway, along the building beside it.
+        yield return Go(43.6f, 6.1f, -14, 4); Keys(Key.W, Key.LeftShift); while (p.position.z < -3.6f && p.position.z > -20) yield return null; Keys(Key.W, Key.LeftShift, Key.Space); yield return null; yield return null; Keys(Key.W, Key.LeftShift); float on = 0, z = 0; Yaw(16); for (float t = 0; t < 3.2f; t += Time.deltaTime) { if (pc.WallSide != 0) { on += Time.deltaTime; if (on > .5f && z == 0) { z = 1; Shot("t_gap"); } if (p.position.z > 11.5f) { Keys(Key.W, Key.LeftShift, Key.Space); Yaw(-10); } } yield return null; } Keys(); Debug.Log($"RES {(p.position.y > 5.5f && p.position.z > 14 ? "ok  " : "FAIL")} over the gap in the highway: {on:F2} s on the wall, ends at {p.position}");
+    }
+    [UnityTest, Timeout(100000)] public IEnumerator Walking()
+    {
+        IEnumerator W(string n, float x, float y, float z, float yaw, float s, Func<bool> good) { yield return Go(x, y, z, yaw); Keys(Key.W, Key.LeftShift); float hi = -9; bool ok = false; for (float t = 0; t < s && !ok; t += Time.deltaTime) { hi = Mathf.Max(hi, p.position.y); ok = good(); yield return null; } Keys(); Debug.Log($"RES {(ok ? "ok  " : "FAIL")} walk {n}: highest {hi:F2}, ends at {p.position}"); }
+        yield return W("up the fallen highway", 39.6f, .1f, 1, 0, 5, () => p.position.y > 5.8f && p.position.z > 15); Shot("t_ramp"); yield return W("up the fallen facade", 7, .1f, 36, -90, 5, () => p.position.y > 3.4f); Shot("t_facade");
+        yield return W("onto the pavement", -26, .1f, -7, 180, 2, () => p.position.z < -10); yield return W("over the rubble hill", 0, .1f, 50, 0, 4, () => p.position.y > 2.5f); yield return W("through the pipe", 13.5f, .2f, 16.2f, 115, 4, () => p.position.x > 20); yield return W("up the steps of the monument", 0, .1f, -3, 0, 2, () => p.position.y > .4f); yield return W("into the shop", -18, .2f, -24.5f, 180, 3, () => p.position.z < -29);
+        // The stairs in the two open buildings: from floor to floor.
+        foreach (var (n, c, inX, inZ, side, rise) in new[] { ("office", new Vector3(-24, .12f, 36), 9.65f, 6.65f, 1, 3.3f), ("apartments", new Vector3(21, .12f, 35), 7.65f, 5.65f, -1, 3.2f) }) { float run = rise * 1.35f, sx = -side * (inX - .9f - run / 2); for (int f = 0; f < 3; f++) { int dir = f % 2 == 0 ? 1 : -1; float lz = inZ - 1.35f / 2 - .05f - f % 2 * 1.45f; float h = c.y + (f + 1) * rise; yield return W($"{n} stairs {f + 1}", c.x + sx - dir * (run / 2 + .5f), c.y + f * rise + .1f, c.z + lz, dir * 90, 3, () => p.position.y > h - .1f); if (f == 0) Shot("t_stairs_" + n); } }
+    }
+    /// <summary>The rival and the brawler find their way, and the player can walk to nearly every spot on the ground.</summary>
+    [UnityTest, Timeout(150000)] public IEnumerator Everybody()
+    {
+        yield return For(.5f); Assert.IsTrue(pc.IsGrounded); var rnd = new System.Random(3); int all = 0, can = 0; var bad = new List<string>(); NavMesh.SamplePosition(p.position, out var start, 2, NavMesh.AllAreas);
+        for (int i = 0; i < 400; i++) { var a = new Vector3((float)rnd.NextDouble() * 116 - 58, 40, (float)rnd.NextDouble() * 116 - 58); if (!Physics.Raycast(a, Vector3.down, out var h, 60) || h.point.y > .3f || !NavMesh.SamplePosition(h.point, out var q, .5f, NavMesh.AllAreas)) continue; all++; var path = new NavMeshPath(); NavMesh.CalculatePath(start.position, q.position, NavMesh.AllAreas, path); if (path.status == NavMeshPathStatus.PathComplete) can++; else bad.Add($"({q.position.x:F0},{q.position.z:F0})"); } Debug.Log($"RES {can} of {all} places on the ground can be reached; not: {string.Join(" ", bad)}");
+        var health = p.GetComponent<Health>(); var gone = new Dictionary<GameObject, float> { [rival] = 0, [brawler] = 0 }; var last = gone.Keys.ToDictionary(g => g, g => g.transform.position); int hits = 0; float low = 9; health.maxHealth = 99999; float side = 1;
+        for (float t = 0; t < 30; t += Time.deltaTime) { if (t % 3 < .02f) { side = -side; Yaw(t * 25); Keys(Key.W, side > 0 ? Key.D : Key.A, Key.LeftShift); } foreach (var g in last.Keys.ToList()) { gone[g] += (g.transform.position - last[g]).magnitude; last[g] = g.transform.position; low = Mathf.Min(low, g.transform.position.y); } if (Mathf.Abs(t - 12) < .01f) Shot("t_fight"); yield return null; }
+        Keys(); Debug.Log($"RES in 30 s the rival went {gone[rival]:F0} m and the brawler {gone[brawler]:F0} m, lowest {low:F2}, they end at {rival.transform.position} and {brawler.transform.position}, player at {p.position}");
+        // How long one picture takes at the size of the screen, with the camera in a few places.
+        Time.captureDeltaTime = 0; ((Behaviour)look).enabled = false; var c = Camera.main; var rt = new RenderTexture(2560, 1080, 24); var px = new Texture2D(1, 1); foreach (var (n, at, to) in new[] { ("start", new Vector3(.7f, 2.6f, -19.5f), new Vector3(0, 2, 0)), ("roof", new Vector3(22, 12, -52), new Vector3(0, 3, 10)) }) { cam.position = at; cam.LookAt(to); c.targetTexture = rt; void R(int k) { for (int i = 0; i < k; i++) c.Render(); RenderTexture.active = rt; px.ReadPixels(new Rect(0, 0, 1, 1), 0, 0); } R(15); var w = System.Diagnostics.Stopwatch.StartNew(); R(100); Debug.Log($"RES one picture from {n} takes {w.Elapsed.TotalMilliseconds / 100:F2} ms"); RenderTexture.active = null; c.targetTexture = null; yield return null; }
+    }
+}
