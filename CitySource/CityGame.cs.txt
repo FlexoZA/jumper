@@ -1,0 +1,10 @@
+using UnityEditor; using UnityEngine;
+/// <summary>Makes a game that starts straight in the city, in Builds/City. The normal build settings stay as they are.</summary>
+public static class CityGame
+{
+    public static void Run()
+    {
+        var r = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { "Assets/City/City.unity" }, locationPathName = "Builds/City/City.x86_64", target = BuildTarget.StandaloneLinux64, options = BuildOptions.None });
+        Debug.Log($"GAME_DONE {r.summary.result}, {r.summary.totalErrors} errors");
+    }
+}
