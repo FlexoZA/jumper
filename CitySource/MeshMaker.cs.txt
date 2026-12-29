@@ -1,0 +1,202 @@
+using System; using System.Collections.Generic; using System.Linq; using UnityEditor; using UnityEngine; using UnityEngine.Rendering;
+using V2 = UnityEngine.Vector2; using V3 = UnityEngine.Vector3; using R = System.Random;
+
+public enum Mt { Concrete, Brick, Plaster, Asphalt, Paving, Metal, Wood, Dirt, Glass, RoadPaint }
+public class Hole { public float x0, x1, y0, y1; public bool filled; public Mt fill = Mt.Glass; public Color color; public Hole(float a, float b, float c, float d) { x0 = a; x1 = b; y0 = c; y1 = d; } }
+
+/// <summary>Collects flat faces with a colour each, and makes a prefab out of them. Everything is in metres.</summary>
+public class Maker
+{
+    public const string Dir = "Assets/City";
+    public Matrix4x4 at = Matrix4x4.identity;
+    public float rnd;                 // moves the texture, so pieces do not look the same
+    public bool draw = true;          // off: only collides
+    public bool solid;                // on: faces also become part of the shape that collides
+    public R r;
+    readonly List<V3> v = new(), n = new(), hv = new(); readonly List<Color32> c = new(); readonly List<V2> uv = new(), uv1 = new();
+    readonly Dictionary<Mt, List<int>> tris = new(); readonly List<int> ht = new();
+    readonly List<(V3 centre, V3 size, Quaternion turn)> boxes = new();
+    public Maker(int seed) { r = new R(seed); }
+
+    public float F(float a, float b) => a + (float)r.NextDouble() * (b - a);
+    public bool Chance(float p) => r.NextDouble() < p;
+    public Color Vary(Color k, float by) { float d = 1 + F(-by, by); return new Color(k.r * d, k.g * d, k.b * d, k.a); }
+    public IDisposable Move(V3 p, Quaternion q) { var old = at; at = at * Matrix4x4.TRS(p, q, V3.one); return new Undo(() => at = old); }
+    public IDisposable Move(float x, float y, float z, float turn = 0) => Move(new V3(x, y, z), Quaternion.Euler(0, turn, 0));
+    class Undo : IDisposable { readonly Action a; public Undo(Action a) { this.a = a; } public void Dispose() => a(); }
+
+    /// <summary>A flat convex face. It looks towards 'outward', whatever the order of the corners.</summary>
+    public void Face(V3 outward, Mt m, Color k, params V3[] p)
+    {
+        V3 nn = V3.Cross(p[1] - p[0], p[2] - p[0]); for (int i = 3; i < p.Length && nn.sqrMagnitude < 1e-10f; i++) nn = V3.Cross(p[i - 1] - p[0], p[i] - p[0]);
+        if (nn.sqrMagnitude < 1e-12f) return;
+        if (V3.Dot(nn, outward) < 0) { Array.Reverse(p); nn = -nn; }
+        nn.Normalize(); V3 wn = at.MultiplyVector(nn).normalized;
+        if (solid) { int h = hv.Count; foreach (var q in p) hv.Add(at.MultiplyPoint3x4(q)); for (int i = 2; i < p.Length; i++) { ht.Add(h); ht.Add(h + i - 1); ht.Add(h + i); } }
+        if (!draw) return;
+        int s = v.Count; if (!tris.TryGetValue(m, out var t)) tris[m] = t = new();
+        V3 an = new(Mathf.Abs(nn.x), Mathf.Abs(nn.y), Mathf.Abs(nn.z));
+        foreach (var q in p) { V3 w = at.MultiplyPoint3x4(q); v.Add(w); n.Add(wn); c.Add(k); uv.Add(an.y >= an.x && an.y >= an.z ? new V2(q.x, q.z) : an.x > an.z ? new V2(q.z, q.y) : new V2(q.x, q.y)); uv1.Add(new V2(w.y, rnd)); }
+        for (int i = 2; i < p.Length; i++) { t.Add(s); t.Add(s + i - 1); t.Add(s + i); }
+    }
+
+    static readonly int[][] sides = { new[]{0,1,3,2}, new[]{4,5,7,6}, new[]{0,1,5,4}, new[]{2,3,7,6}, new[]{0,2,6,4}, new[]{1,3,7,5} };
+    /// <summary>A box. With 'rough' its corners are knocked about, for lumps of rubble.</summary>
+    public void Box(V3 centre, V3 size, Mt m, Color k, Quaternion? turn = null, float rough = 0, bool collide = false, Color? top = null)
+    {
+        using var _ = Move(centre, turn ?? Quaternion.identity);
+        var p = new V3[8]; V3 h = size / 2;
+        for (int i = 0; i < 8; i++) p[i] = new V3((i & 4) == 0 ? -h.x : h.x, (i & 2) == 0 ? -h.y : h.y, (i & 1) == 0 ? -h.z : h.z) + (rough > 0 ? new V3(F(-1, 1) * h.x, F(-1, 1) * h.y, F(-1, 1) * h.z) * rough : V3.zero);
+        bool was = solid; solid = solid && !collide;
+        for (int s = 0; s < 6; s++) { var q = sides[s].Select(i => p[i]).ToArray(); V3 mid = (q[0] + q[1] + q[2] + q[3]) / 4; Color kk = s == 3 && top != null ? top.Value : k;
+            if (rough > 0) { Face(mid, m, kk, q[0], q[1], q[2]); Face(mid, m, Vary(kk, .05f), q[0], q[2], q[3]); } else Face(mid, m, kk, q); }
+        solid = was;
+        if (collide) Collide(V3.zero, size);
+    }
+    /// <summary>An invisible box that things bump into.</summary>
+    public void Collide(V3 centre, V3 size) { V3 s = at.lossyScale; boxes.Add((at.MultiplyPoint3x4(centre), size, at.rotation)); }
+
+    /// <summary>A round bar, or a cone, from one place to another.</summary>
+    public void Bar(V3 a, V3 b, float ra, float rb, int count, Mt m, Color k, bool caps = true)
+    {
+        V3 d = (b - a).normalized, x = V3.Cross(d, Mathf.Abs(d.y) > .9f ? V3.right : V3.up).normalized, y = V3.Cross(d, x);
+        V3 P(int i, V3 c0, float q) { float w = i * Mathf.PI * 2 / count; return c0 + (x * Mathf.Cos(w) + y * Mathf.Sin(w)) * q; }
+        for (int i = 0; i < count; i++) { V3 o = P(i, V3.zero, 1) + P(i + 1, V3.zero, 1); Face(o, m, k, P(i, a, ra), P(i + 1, a, ra), P(i + 1, b, rb), P(i, b, rb)); }
+        if (!caps) return;
+        if (ra > .001f) Face(-d, m, k, Enumerable.Range(0, count).Select(i => P(i, a, ra)).ToArray());
+        if (rb > .001f) Face(d, m, k, Enumerable.Range(0, count).Select(i => P(i, b, rb)).ToArray());
+    }
+
+    /// <summary>A pipe you can look through, along x.</summary>
+    public void Pipe(float length, float outer, float inner, int count, Mt m, Color k)
+    {
+        V3 P(int i, float x, float q) { float w = (i + .5f) * Mathf.PI * 2 / count; return new V3(x, Mathf.Cos(w) * q, Mathf.Sin(w) * q); }
+        float h = length / 2;
+        for (int i = 0; i < count; i++) { V3 o = P(i, 0, 1) + P(i + 1, 0, 1);
+            Face(o, m, k, P(i, -h, outer), P(i + 1, -h, outer), P(i + 1, h, outer), P(i, h, outer)); Face(-o, m, k * .8f, P(i, -h, inner), P(i + 1, -h, inner), P(i + 1, h, inner), P(i, h, inner));
+            foreach (int s in new[] { -1, 1 }) Face(V3.right * s, m, k, P(i, h * s, outer), P(i + 1, h * s, outer), P(i + 1, h * s, inner), P(i, h * s, inner)); }
+    }
+
+    /// <summary>A shape seen from the side (x, y; bulging outwards everywhere), given a width along z, with bevelled edges.</summary>
+    public void Prism(V2[] p, float width, float bevel, Mt m, Color k, float topIn = 0)
+    {
+        V2 mid = p.Aggregate((a, b) => a + b) / p.Length; float lo = p.Min(q => q.y), hi = p.Max(q => q.y);
+        float W(V2 q, float w) => w - topIn * Mathf.InverseLerp(lo, hi, q.y);
+        V3 O(int i, int s) => new V3(p[i].x, p[i].y, s * (W(p[i], width / 2) - bevel)); V3 I(int i, int s) { V2 q = p[i] + (mid - p[i]).normalized * bevel; return new V3(q.x, q.y, s * W(p[i], width / 2)); }
+        for (int i = 0; i < p.Length; i++) { int j = (i + 1) % p.Length; V3 o = (p[i] + p[j]) / 2 - mid; Face(o, m, k, O(i, -1), O(j, -1), O(j, 1), O(i, 1));
+            foreach (int s in new[] { -1, 1 }) Face(o.normalized + V3.forward * s, m, k, O(i, s), O(j, s), I(j, s), I(i, s)); }
+        foreach (int s in new[] { -1, 1 }) Face(V3.forward * s, m, k, Enumerable.Range(0, p.Length).Select(i => I(i, s)).ToArray());
+    }
+
+    /// <summary>
+    /// A wall along x with its front at z = 0 (facing -z) and its back at z = thick. 'top' says how high it still stands along the way.
+    /// Holes go right through, or are closed a little way in when they are filled.
+    /// </summary>
+    public void Wall(float length, float thick, List<V2> top, List<Hole> holes, Mt front, Color fk, Mt back, Color bk, Color broken, float bottom = 0, float recess = .16f, bool backSide = true)
+    {
+        float T(float x) { for (int i = 1; i < top.Count; i++) if (x <= top[i].x) return Mathf.Lerp(top[i - 1].y, top[i].y, Mathf.InverseLerp(top[i - 1].x, top[i].x, x)); return top[^1].y; }
+        var xs = new List<float> { 0, length }; xs.AddRange(top.Select(p => p.x)); foreach (var h in holes) { xs.Add(h.x0); xs.Add(h.x1); }
+        for (int i = 1; i < top.Count; i++) foreach (var h in holes) foreach (float y in new[] { h.y0, h.y1 }) if ((top[i - 1].y - y) * (top[i].y - y) < 0) xs.Add(Mathf.Lerp(top[i - 1].x, top[i].x, (y - top[i - 1].y) / (top[i].y - top[i - 1].y)));
+        xs = xs.Where(x => x >= 0 && x <= length).OrderBy(x => x).ToList(); for (int i = xs.Count - 1; i > 0; i--) if (xs[i] - xs[i - 1] < .004f) xs.RemoveAt(i);
+        for (int i = 1; i < xs.Count; i++)
+        {
+            float a = xs[i - 1], b = xs[i], ta = T(a + .001f), tb = T(b - .001f), mid = (a + b) / 2, tm = (ta + tb) / 2, cur = bottom; if (tm <= bottom + .01f) continue;
+            void Piece(float y0, float ya, float yb) { if (ya - y0 < .003f && yb - y0 < .003f) return; Face(V3.back, front, fk, new(a, y0, 0), new(b, y0, 0), new(b, yb, 0), new(a, ya, 0)); if (backSide) Face(V3.forward, back, bk, new(a, y0, thick), new(b, y0, thick), new(b, yb, thick), new(a, ya, thick)); }
+            void Flat(float ya, float yb, V3 way, Color k, float deep) => Face(way, Mt.Concrete, k, new(a, ya, 0), new(b, yb, 0), new(b, yb, deep), new(a, ya, deep));
+            bool open = false;
+            foreach (var h in holes.Where(h => h.x0 < mid && h.x1 > mid).OrderBy(h => h.y0))
+            {
+                float deep = h.filled ? recess : thick;
+                if (tm <= h.y0) break;
+                Piece(cur, h.y0, h.y0); if (h.y0 > bottom + .01f) Flat(h.y0, h.y0, V3.up, fk * .95f, deep);
+                bool gone = tm <= h.y1; float ea = gone ? ta : h.y1, eb = gone ? tb : h.y1;
+                if (h.filled) { Face(V3.back, h.fill, h.color, new(a, h.y0, recess), new(b, h.y0, recess), new(b, eb, recess), new(a, ea, recess)); if (backSide) Face(V3.forward, back, bk, new(a, h.y0, thick), new(b, h.y0, thick), new(b, eb, thick), new(a, ea, thick)); if (gone) Face(V3.up, Mt.Concrete, broken, new(a, ta, recess), new(b, tb, recess), new(b, tb, thick), new(a, ta, thick)); }
+                if (gone) { open = true; break; }
+                Flat(h.y1, h.y1, V3.down, fk * .8f, deep); cur = h.y1;
+            }
+            if (open) continue;
+            Piece(cur, ta, tb); Flat(ta, tb, V3.up, broken, thick);
+        }
+        foreach (var h in holes) foreach (var (x, w) in new[] { (h.x0, V3.right), (h.x1, V3.left) })
+        {
+            float y1 = Mathf.Min(h.y1, T(x)); if (y1 <= h.y0 || x < .01f || x > length - .01f) continue; float d = h.filled ? recess : thick;
+            Face(w, Mt.Concrete, fk * .88f, new(x, h.y0, 0), new(x, y1, 0), new(x, y1, d), new(x, h.y0, d));
+        }
+        foreach (var (x, w) in new[] { (0f, V3.left), (length, V3.right) }) if (T(x) > bottom) Face(w, front, fk, new(x, bottom, 0), new(x, T(x), 0), new(x, T(x), thick), new(x, bottom, thick));
+    }
+
+    /// <summary>A jagged top line. 'height' says how high it roughly is along the way; bricks break in steps.</summary>
+    public List<V2> Jagged(float length, Func<float, float> height, float whole, float rough, bool steps)
+    {
+        var p = new List<V2>(); float x = 0, last = -1;
+        while (true)
+        {
+            float h = height(x), y = h >= whole ? whole : Mathf.Clamp(h + F(-rough, rough), .05f, whole);
+            if (steps && y < whole) { y = Mathf.Max(.125f, Mathf.Round(y / .125f) * .125f); if (last >= 0) p.Add(new V2(x - .004f, last)); } else if (steps && last >= 0 && last != y) p.Add(new V2(x - .004f, last));
+            p.Add(new V2(x, y)); last = y; if (x >= length) break;
+            x = Mathf.Min(length, x + (h >= whole ? .5f : steps ? .25f * r.Next(1, 4) : F(.25f, 1.1f)));
+        }
+        // On a stretch that is whole only the ends count.
+        for (int i = p.Count - 2; i > 0; i--) if (p[i - 1].y == p[i].y && p[i].y == p[i + 1].y) p.RemoveAt(i);
+        return p;
+    }
+
+    /// <summary>Bent steel bars that stick out of broken concrete.</summary>
+    public void Rebar(V3 from, V3 way, int count, V3 spread, float length = .7f)
+    {
+        var rust = new Color(.42f, .25f, .17f); bool was = solid; solid = false;
+        for (int i = 0; i < count; i++) { V3 a = from + new V3(F(-1, 1) * spread.x, F(-1, 1) * spread.y, F(-1, 1) * spread.z), b = a + way * length * F(.35f, .7f), e = b + (way + new V3(F(-1, 1), F(-1, .7f), F(-1, 1)) * .8f).normalized * length * F(.2f, .6f); Bar(a - way * .1f, b, .016f, .016f, 4, Mt.Metal, rust, false); Bar(b, e, .016f, .014f, 4, Mt.Metal, rust); }
+        solid = was;
+    }
+
+    /// <summary>A lump: a rough box somewhere on the ground.</summary>
+    public void Lump(V3 p, float size, Mt m, Color k) => Box(p, new V3(size * F(.7f, 1.4f), size * F(.4f, .9f), size * F(.7f, 1.2f)), m, Vary(k, .12f), Quaternion.Euler(F(-25, 25), F(0, 360), F(-25, 25)), .32f);
+
+    /// <summary>A heap of rubble that can be walked on, with lumps, slabs and bars on top.</summary>
+    public void Heap(float rx, float rz, float high, Color k, Color k2, Mt second, int lumps)
+    {
+        int rings = Mathf.Max(3, Mathf.RoundToInt(Mathf.Max(rx, rz) / .8f)), seg = Mathf.Clamp(Mathf.RoundToInt((rx + rz) * 2.2f), 9, 40);
+        float ox = F(0, 99), oz = F(0, 99);
+        float H(float x, float z) { float d = Mathf.Sqrt(x * x / (rx * rx) + z * z / (rz * rz)); float b = Mathf.Pow(Mathf.Clamp01(1 - d), .85f) * high; return Mathf.Max(-.06f, b * (.72f + .56f * Mathf.PerlinNoise(x * .55f + ox, z * .55f + oz)) - .05f); }
+        V3 G(int i, int j) { if (i == 0) return new V3(0, H(0, 0), 0); float w = (j % seg + (i % 2) * .5f) * Mathf.PI * 2 / seg, q = (float)i / rings; float x = Mathf.Cos(w) * q * rx, z = Mathf.Sin(w) * q * rz; if (i == rings) return new V3(x, -.06f, z); return new V3(x, H(x, z), z); }
+        solid = true;
+        for (int i = 0; i < rings; i++) for (int j = 0; j < seg; j++) { Color kk = Vary(Color.Lerp(k, k2, F(0, .35f)), .06f); if (i % 2 == 0) { Face(V3.up, Mt.Dirt, kk, G(i, j), G(i + 1, j), G(i + 1, j + (i == 0 ? 1 : 0))); if (i > 0) { Face(V3.up, Mt.Dirt, kk, G(i, j), G(i, j + 1), G(i + 1, j)); } else continue; Face(V3.up, Mt.Dirt, kk, G(i, j), G(i + 1, j), G(i + 1, j + seg - 1)); } else { Face(V3.up, Mt.Dirt, kk, G(i, j), G(i + 1, j), G(i + 1, j + 1)); Face(V3.up, Mt.Dirt, kk, G(i, j), G(i, j + 1), G(i + 1, j + 1)); } }
+        solid = false;
+        for (int i = 0; i < lumps; i++) { float w = F(0, 6.28f), q = Mathf.Sqrt(F(0, 1.15f)); float x = Mathf.Cos(w) * q * rx, z = Mathf.Sin(w) * q * rz; float s = F(.15f, .55f) * Mathf.Clamp(high, .6f, 1.5f); bool two = Chance(.4f); Lump(new V3(x, Mathf.Max(0, H(x, z)) + s * .1f, z), s, two ? second : Mt.Concrete, two ? k2 : k); }
+        for (int i = 0; i < lumps / 6; i++) { float w = F(0, 6.28f), q = F(.1f, .7f), x = Mathf.Cos(w) * q * rx, z = Mathf.Sin(w) * q * rz; using (Move(new V3(x, H(x, z) + .1f, z), Quaternion.Euler(F(-28, 28), F(0, 360), F(-28, 28)))) { V3 s = new(F(.8f, 1.8f), .16f, F(.6f, 1.2f)); Box(V3.zero, s, Mt.Concrete, Vary(k, .1f), null, .12f); if (Chance(.6f)) Rebar(new V3(s.x / 2, 0, 0), V3.right, 3, new V3(0, 0, s.z * .35f), .5f); } }
+    }
+
+    // ---------------------------------------------------------------- saving
+
+    public GameObject Save(string group, string name)
+    {
+        string dir = $"{Dir}/Prefabs/{group}", meshes = $"{Dir}/Meshes"; Directory(dir); Directory(meshes);
+        var go = new GameObject(name); var mesh = Asset($"{meshes}/{name}.mesh", name); Build(mesh); go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterials = tris.Keys.OrderBy(k => k).Select(Mat).ToArray();
+        if (ht.Count > 0) { var hm = Asset($"{meshes}/{name} Shape.mesh", name + " Shape"); hm.indexFormat = hv.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16; Weld(hv, ht, out var wv, out var wt); hm.SetVertices(wv); hm.SetTriangles(wt, 0); hm.RecalculateBounds(); go.AddComponent<MeshCollider>().sharedMesh = hm; EditorUtility.SetDirty(hm); }
+        Transform turned = null;
+        foreach (var (p, s, q) in boxes)
+        {
+            GameObject on = go; bool straight = Quaternion.Angle(q, Quaternion.identity) < .05f;
+            if (!straight) { if (turned == null) { turned = new GameObject("Shapes").transform; turned.SetParent(go.transform, false); } on = new GameObject("Shape"); on.transform.SetParent(turned, false); on.transform.SetLocalPositionAndRotation(p, q); }
+            var b = on.AddComponent<BoxCollider>(); b.center = straight ? p : V3.zero; b.size = s;
+        }
+        var made = PrefabUtility.SaveAsPrefabAsset(go, $"{dir}/{name}.prefab"); UnityEngine.Object.DestroyImmediate(go); Count += v.Count; return made;
+    }
+    public static int Count;
+    public static void Directory(string d) { if (AssetDatabase.IsValidFolder(d)) return; string up = System.IO.Path.GetDirectoryName(d); Directory(up); AssetDatabase.CreateFolder(up, System.IO.Path.GetFileName(d)); }
+    /// <summary>Empties the mesh when it is already there instead of making another, so everything that uses it keeps working.</summary>
+    static Mesh Asset(string path, string name) { var m = AssetDatabase.LoadAssetAtPath<Mesh>(path); if (m == null) { m = new Mesh { name = name }; AssetDatabase.CreateAsset(m, path); } else m.Clear(); return m; }
+    public static Material Mat(Mt m) => AssetDatabase.LoadAssetAtPath<Material>($"{Dir}/Materials/{m}.mat");
+    static void Weld(List<V3> a, List<int> t, out List<V3> b, out List<int> u) { var d = new Dictionary<(int, int, int), int>(); b = new(); u = new(); foreach (int i in t) { var k = (Mathf.RoundToInt(a[i].x * 500), Mathf.RoundToInt(a[i].y * 500), Mathf.RoundToInt(a[i].z * 500)); if (!d.TryGetValue(k, out int j)) { d[k] = j = b.Count; b.Add(a[i]); } u.Add(j); } for (int i = u.Count - 3; i >= 0; i -= 3) if (u[i] == u[i + 1] || u[i] == u[i + 2] || u[i + 1] == u[i + 2]) u.RemoveRange(i, 3); }
+
+    struct Vtx { public V3 p; public uint n, c; public ushort u, w, h, k; }
+    void Build(Mesh mesh)
+    {
+        int count = v.Count; var data = new Vtx[count];
+        uint Sn(float f) => (uint)(byte)(sbyte)Mathf.RoundToInt(Mathf.Clamp(f, -1, 1) * 127);
+        for (int i = 0; i < count; i++) data[i] = new Vtx { p = v[i], n = Sn(n[i].x) | Sn(n[i].y) << 8 | Sn(n[i].z) << 16, c = (uint)(c[i].r | c[i].g << 8 | c[i].b << 16 | c[i].a << 24), u = Mathf.FloatToHalf(uv[i].x), w = Mathf.FloatToHalf(uv[i].y), h = Mathf.FloatToHalf(uv1[i].x), k = Mathf.FloatToHalf(uv1[i].y) };
+        mesh.SetVertexBufferParams(count, new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3), new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.SNorm8, 4), new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4), new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float16, 2), new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float16, 2));
+        mesh.SetVertexBufferData(data, 0, 0, count); mesh.indexFormat = count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16; mesh.subMeshCount = tris.Count; int s = 0; foreach (var k in tris.Keys.OrderBy(k => k)) mesh.SetTriangles(tris[k], s++); mesh.RecalculateBounds(); EditorUtility.SetDirty(mesh);
+    }
+}

@@ -1,0 +1,25 @@
+using System; using System.IO; using System.Linq; using UnityEditor; using UnityEditor.SceneManagement; using UnityEngine; using UnityEngine.Rendering.Universal;
+using V3 = UnityEngine.Vector3;
+/// <summary>Takes pictures of the pieces and of the map, into Logs/Pictures.</summary>
+public static class CityPictures
+{
+    const string Out = "Logs/Pictures/";
+    static void Shot(Camera c, string n, int w = 1280, int h = 720) { var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 }; c.targetTexture = rt; c.Render(); c.Render(); RenderTexture.active = rt; var t = new Texture2D(w, h, TextureFormat.RGB24, false); t.ReadPixels(new Rect(0, 0, w, h), 0, 0); t.Apply(); c.targetTexture = null; RenderTexture.active = null; File.WriteAllBytes(Out + n + ".jpg", t.EncodeToJPG(88)); }
+    static void V(string n, V3 from, V3 to, float fov = 60) { var c = Camera.main; c.fieldOfView = fov; c.transform.position = from; c.transform.LookAt(to); Shot(c, n); }
+    public static void Map() { Directory.CreateDirectory(Out); ShaderUtil.allowAsyncCompilation = false; EditorSceneManager.OpenScene(CityMap.ScenePath); foreach (var p in UnityEngine.Object.FindObjectsByType<ParticleSystem>(FindObjectsInactive.Exclude)) if (p.transform.root.name == "City") p.Simulate(20, true, true); foreach (var k in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include)) k.enabled = false; Views(); Debug.Log("PICTURES_DONE"); }
+    static void Views()
+    {
+        V("start", new(0.7f, 2.6f, -19.5f), new(0.7f, 2.3f, 0)); V("above", new(-52, 62, -78), new(0, 0, -2), 55); V("top", new(0, 150, -.1f), V3.zero, 48); V("balconies", new(23.6f, 4, -51), new(23.4f, 4, -40), 80); V("north_street", new(1, 2.4f, 22), new(-3, 4, 50)); V("office", new(-9, 3, 21), new(-24, 6, 38), 70);
+        V("highway", new(28, 3, -2), new(42, 5, 16), 70); V("alley", new(23.7f, 2.4f, -24), new(23.7f, 5, -45), 70); V("yard", new(-37, 5, -22), new(-48, 2, -42), 70); V("west", new(-22, 3, 0), new(-50, 3, 3), 70); V("on_highway", new(40, 8.6f, 26), new(41, 6, -10), 65); V("square_back", new(10, 6, 21), new(-3, 1, -8), 70); V("shops", new(-12, 3, -20), new(-26, 2, -34), 70); V("roof", new(20, 13, -52), new(30, 8, -20), 70); V("inside", new(-31, 2, 31), new(-20, 3, 40), 75); RenderSettings.fog = false; foreach (var q in GameObject.Find("Smoke And Fire").GetComponentsInChildren<ParticleSystemRenderer>()) if (q.name == "Smoke Column") q.enabled = false; V("overview", new(-62, 78, -92), new(2, 0, -6), 52);
+    }
+    public static void Pieces()
+    {
+        Directory.CreateDirectory(Out); ShaderUtil.allowAsyncCompilation = false; EditorSceneManager.OpenScene(CityMap.ScenePath); foreach (var g in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects()) if (g.GetComponentInChildren<Camera>() == null && g.GetComponentInChildren<Light>() == null || g.name == "City") g.SetActive(false);
+        RenderSettings.fog = false; var c = Camera.main; int cell = 320, cols = 7; var all = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets/City/Prefabs" }).Select(AssetDatabase.GUIDToAssetPath).Where(p => !p.Contains("City Ground")).OrderBy(p => p).ToArray(); int per = cols * 4;
+        for (int s = 0; s * per < all.Length; s++) { var sheet = new Texture2D(cell * cols, cell * 4, TextureFormat.RGB24, false); for (int i = 0; i < per && s * per + i < all.Length; i++) { var g = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(all[s * per + i])); var b = g.GetComponent<Renderer>().bounds; float q = b.extents.magnitude; c.fieldOfView = 35; c.transform.position = b.center + new V3(-.55f, .42f, -.8f).normalized * q * 3.0f; c.transform.LookAt(b.center); var rt = new RenderTexture(cell, cell, 24); c.targetTexture = rt; c.Render(); RenderTexture.active = rt; sheet.ReadPixels(new Rect(0, 0, cell, cell), i % cols * cell, (3 - i / cols) * cell); c.targetTexture = null; RenderTexture.active = null; UnityEngine.Object.DestroyImmediate(g); } sheet.Apply(); File.WriteAllBytes($"{Out}pieces{s}.jpg", sheet.EncodeToJPG(88)); }
+        Debug.Log("RES " + string.Join(", ", all.Select((p, i) => i + " " + Path.GetFileNameWithoutExtension(p)))); Debug.Log("PIECES_DONE");
+    }
+    /// <summary>The map, and then all pictures, in one go.</summary>
+    public static void MapAndAll() { CityMap.Run(); Pieces(); Map(); }
+    public static void All() { CityKit.Run(); MapAndAll(); }
+}
