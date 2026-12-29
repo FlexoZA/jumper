@@ -148,6 +148,6 @@ public static class CityMap
     static void Characters()
     {
         void Put(string n, V3 p) { var g = GameObject.Find(n); if (!g) { Debug.LogError("Exception no " + n); return; } g.transform.position = p; }
-        Put("Player", new(0, 0, -15)); Put("Brawler", new(-5.5f, 0, -5.5f)); Put("Rival", new(9, 0, 1.5f));
+        Put("Player", new(0, 0, -15)); Put("Main Camera", new(0, 2.66f, -19.35f)); Put("Brawler", new(-5.5f, 0, -5.5f)); Put("Rival", new(9, 0, 1.5f));
     }
 }
