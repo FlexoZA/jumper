@@ -143,3 +143,6 @@ for i in range(2):                                                   # his fist 
     save(f'PunchHit{i+1}', x, .95, 1.9)
 t = T(1.5); n = len(t); rub = 1+.3*np.interp(t, np.linspace(0, 1.5, 31), (lambda r: np.append(r, r[0]))(rng.standard_normal(30)))   # sliding over grass, loops
 save('SlideLoop', (.8*noise(n, 180, 900) + .5*noise(n, 700, 3600))*rub + pops(n, rng.uniform(0, 1.5, 60), rng.uniform(.1, .5, 60), 1200, 6000, .004, True), .75, 1., True)
+t = T(1.1); n = len(t)                                               # going up a level: four quick rising notes with a bit of sparkle
+save('LevelUp', sum(np.sin(2*np.pi*f*t)*env(t, .004, .10+.09*(i == 3), .085*i) + .35*np.sin(4*np.pi*f*t)*env(t, .003, .07, .085*i) for i, f in enumerate((523, 659, 784, 1047))) \
+     + .10*noise(n, 4000, 11000)*env(t, .01, .25, .25), .8, 1.1)

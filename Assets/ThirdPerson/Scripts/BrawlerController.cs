@@ -100,6 +100,7 @@ public class BrawlerController : ThirdPersonController
         {
             leaping = false;
             if (attack != null) attack.Stop();
+            if (TryGetComponent(out Health health)) health.CountFall();
             Teleport(home, homeRotation);
         }
     }

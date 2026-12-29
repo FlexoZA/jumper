@@ -99,8 +99,8 @@ public class Fireball : MonoBehaviour
                 Vector3 push = (away.normalized * knockback + Vector3.up * lift) * closeness;
                 if (closeness > 0.2f)
                 {
-                    if (partOfStream) health.TakeSmallHit(damage * closeness, push);
-                    else health.TakeHit(damage * closeness, push);
+                    if (partOfStream) health.TakeSmallHit(damage * closeness, push, owner);
+                    else health.TakeHit(damage * closeness, push, owner);
                 }
             }
 

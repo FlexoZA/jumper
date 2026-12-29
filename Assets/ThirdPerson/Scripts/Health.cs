@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using UnityEngine;
 
@@ -39,6 +40,12 @@ public class Health : MonoBehaviour
     /// <summary>When he was last hurt, in game time.</summary>
     public float LastHitTime { get; private set; } = -100f;
 
+    /// <summary>Somebody was knocked out: who it was, and who did it.</summary>
+    public static event Action<Health, Transform> Killed;
+
+    const float fallCredit = 4f; // falling off the world this soon after a hit counts as a kill, in seconds
+    Transform lastAttacker;
+
     static readonly int Down = Animator.StringToHash("Down");
     static readonly int Flash = Shader.PropertyToID("_Flash");
     Vector3 startPosition;
@@ -56,15 +63,16 @@ public class Health : MonoBehaviour
         if (knockedOutMessage != null) knockedOutMessage.SetActive(false);
     }
 
-    public void TakeHit(float damage, Vector3 push)
+    /// <summary>"attacker" is who gets the kill when this knocks him out.</summary>
+    public void TakeHit(float damage, Vector3 push, Transform attacker = null)
     {
         if (IsDown || Time.time < safeUntil) return;
         hitSound.Play(soundSource);
-        Hurt(damage, push);
+        Hurt(damage, push, attacker);
     }
 
     /// <summary>One of many light hits quickly after each other, from a barrage or a beam. Not every one makes a sound.</summary>
-    public void TakeSmallHit(float damage, Vector3 push)
+    public void TakeSmallHit(float damage, Vector3 push, Transform attacker = null)
     {
         if (IsDown || Time.time < safeUntil) return;
         if (Time.time >= nextSmallSound)
@@ -72,16 +80,26 @@ public class Health : MonoBehaviour
             nextSmallSound = Time.time + 0.35f;
             hitSound.Play(soundSource, 0.7f);
         }
-        Hurt(damage, push);
+        Hurt(damage, push, attacker);
     }
 
-    void Hurt(float damage, Vector3 push)
+    void Hurt(float damage, Vector3 push, Transform attacker)
     {
         Current = Mathf.Max(0f, Current - damage);
         LastHitTime = Time.time;
+        lastAttacker = attacker;
         controller.Push(push * pushedBy);
         ShowHealth();
-        if (Current <= 0f) StartCoroutine(KnockedOut());
+        if (Current > 0f) return;
+        StartCoroutine(KnockedOut());
+        Killed?.Invoke(this, attacker);
+    }
+
+    /// <summary>He fell off the world. When somebody hit him just before, that one gets the kill.</summary>
+    public void CountFall()
+    {
+        if (!IsDown && lastAttacker != null && Time.time < LastHitTime + fallCredit) Killed?.Invoke(this, lastAttacker);
+        lastAttacker = null;
     }
 
     IEnumerator KnockedOut()
@@ -113,6 +131,7 @@ public class Health : MonoBehaviour
     {
         if (transform.position.y < lowestHeight)
         {
+            CountFall();
             StopAllCoroutines();
             ComeBack();
         }

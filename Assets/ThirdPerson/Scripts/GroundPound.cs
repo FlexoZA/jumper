@@ -263,7 +263,7 @@ public class GroundPound : MonoBehaviour
             Health health = other.GetComponent<Health>();
             if (health != null)
                 health.TakeHit(Mathf.Lerp(edgeDamage, damage, closeness),
-                    (away.normalized * knockback + Vector3.up * 6f) * Mathf.Lerp(0.5f, 1f, closeness));
+                    (away.normalized * knockback + Vector3.up * 6f) * Mathf.Lerp(0.5f, 1f, closeness), transform);
 
             if (other.attachedRigidbody != null)
                 other.attachedRigidbody.AddExplosionForce(knockback, middle, radius, 0.6f, ForceMode.VelocityChange);

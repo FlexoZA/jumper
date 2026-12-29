@@ -41,9 +41,11 @@ public class FireballShooter : MonoBehaviour
 
     static readonly RaycastHit[] hits = new RaycastHit[16];
     static readonly int Cast = Animator.StringToHash("Cast");
+    static readonly int CastSpeed = Animator.StringToHash("CastSpeed");
     InputAction attackAction;
     Transform cam;
-    float nextShotTime;
+    float nextShotTime, pressedTime = -10f;
+    const float earlyClick = 0.2f;
     bool mouseWasCaptured;
 
     void Awake()
@@ -54,12 +56,24 @@ public class FireballShooter : MonoBehaviour
 
     void Update()
     {
-        if (ExitDialog.IsOpen || Blocked || controller.Frozen || controller.IsBusy) return;
-        if (Time.time < nextShotTime || !AttackPressed()) return;
+        if (ExitDialog.IsOpen || Blocked || controller.Frozen || controller.IsBusy)
+        {
+            pressedTime = -10f;
+            return;
+        }
+        if (AttackPressed()) pressedTime = Time.time;
+        // A click that comes a moment too early still counts, so fast clicking gives the full speed.
+        if (Time.time < nextShotTime || Time.time > pressedTime + earlyClick) return;
 
-        nextShotTime = Time.time + cooldown;
+        pressedTime = -10f;
+        nextShotTime = Time.time + cooldown / AttackSpeed;
         StartCoroutine(Shoot());
     }
+
+    /// <summary>How many times faster than normal he attacks. PlayerLevel raises it with his kills.</summary>
+    public float AttackSpeed { get; set; } = 1f;
+    /// <summary>1 right after an attack, 0 when he can attack again.</summary>
+    public float CooldownLeft => Mathf.Clamp01((nextShotTime - Time.time) * AttackSpeed / cooldown);
 
     /// <summary>While true the attack button is needed for something else, such as casting the shield.</summary>
     public bool Blocked { get; set; }
@@ -81,8 +95,9 @@ public class FireballShooter : MonoBehaviour
     IEnumerator Shoot()
     {
         controller.FaceAim(faceAimTime);
+        animator.SetFloat(CastSpeed, AttackSpeed);
         animator.SetTrigger(Cast);
-        yield return new WaitForSeconds(releaseDelay);
+        yield return new WaitForSeconds(releaseDelay / AttackSpeed);
         if (controller.Frozen) yield break; // knocked out before he could throw it
 
         if (boltPrefab != null)
@@ -126,8 +141,8 @@ public class FireballShooter : MonoBehaviour
         Health health = nearest.collider.GetComponent<Health>();
         if (health != null)
         {
-            if (small) health.TakeSmallHit(damage, push);
-            else health.TakeHit(damage, push + Vector3.up * 2.5f);
+            if (small) health.TakeSmallHit(damage, push, transform);
+            else health.TakeHit(damage, push + Vector3.up * 2.5f, transform);
         }
         if (nearest.rigidbody != null) nearest.rigidbody.AddForceAtPosition(direction * knockback * 0.6f, nearest.point, ForceMode.VelocityChange);
         return nearest.point;

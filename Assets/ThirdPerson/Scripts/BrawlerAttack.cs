@@ -283,7 +283,7 @@ public class BrawlerAttack : MonoBehaviour
         }
 
         Vector3 push = distance > 0.05f ? to / distance : transform.forward;
-        target.TakeHit(damage, push * knockback + Vector3.up * lift);
+        target.TakeHit(damage, push * knockback + Vector3.up * lift, transform);
         if (hitEffect != null) Destroy(Instantiate(hitEffect, chest - push * 0.3f, Quaternion.LookRotation(push)), 2.5f);
     }
 
