@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// Moves the character with WASD / left stick, relative to where the camera is looking.
 /// Left Shift sprints, Space jumps, and Space again in the air does a flip. The numbers below can be changed in the Inspector.
-/// WallRunner adds running along walls and LedgeClimber climbing onto edges. RivalController builds on this script, but decides for itself where to go.
+/// WallRunner adds running along walls, LedgeClimber climbing onto edges and PlayerSlide sliding. RivalController builds on this script, but decides for itself where to go.
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 public class ThirdPersonController : MonoBehaviour
@@ -16,6 +16,8 @@ public class ThirdPersonController : MonoBehaviour
     public float sprintSpeed = 6f;
     [Tooltip("How quickly the character reaches full speed.")]
     public float acceleration = 25f;
+    [Tooltip("How quickly he slows down from sprinting to walking after letting go of Left Shift. Lower takes longer, which leaves more time to press Ctrl for a slide. Letting go of the movement keys always stops him quickly.")]
+    public float sprintSlowdown = 25f;
     [Tooltip("How quickly the character turns to face where it is going, in degrees per second.")]
     public float turnSpeed = 720f;
     [Tooltip("On: he keeps facing where he aims and steps sideways or backwards. Off: he turns to face the way he runs.")]
@@ -57,9 +59,11 @@ public class ThirdPersonController : MonoBehaviour
     /// <summary>While true he is firing a barrage or charging a fireball: he can walk and jump, but not sprint or flip.</summary>
     public bool Channeling { get; set; }
     /// <summary>In the middle of a flip, a ground pound, a barrage or a charge, so he cannot start another move.</summary>
-    public bool IsBusy => IsFlipping || ForcedVelocity != null && WallSide == 0 || Channeling;
+    public bool IsBusy => IsFlipping || ForcedVelocity != null && WallSide == 0 && !Sliding || Channeling;
     /// <summary>Which side the wall is on while he runs along one: -1 left, 1 right, 0 when he does not. WallRunner sets it.</summary>
     public int WallSide { get; set; }
+    /// <summary>True while he slides over the ground. PlayerSlide sets it.</summary>
+    public bool Sliding { get; set; }
 
     /// <summary>While true the movement keys do nothing, but he can still jump. LedgeClimber uses it on top of a thin wall.</summary>
     public bool StandStill { get; set; }
@@ -91,7 +95,7 @@ public class ThirdPersonController : MonoBehaviour
         velocity = speed;
     }
 
-    /// <summary>Leaps off a wall. Until he lands he keeps most of this speed, and he can flip once more.</summary>
+    /// <summary>Leaps off a wall or out of a slide. Until he lands he keeps most of this speed, and he can flip once more.</summary>
     public void Leap(Vector3 speed)
     {
         Launch(speed);
@@ -179,10 +183,12 @@ public class ThirdPersonController : MonoBehaviour
 
         float speed = sprint && !Channeling ? sprintSpeed : walkSpeed;
         Vector3 horizontal = new Vector3(velocity.x, 0f, velocity.z);
+        if (sprintSlowdown < acceleration && !sprint && !Channeling && horizontal.magnitude > walkSpeed && Vector3.Dot(horizontal.normalized, direction) > 0.5f)
+            speed = Mathf.Max(walkSpeed, horizontal.magnitude - sprintSlowdown * Time.deltaTime); // still going the same way: ease down to walking
         horizontal = Vector3.MoveTowards(horizontal, direction * speed, (leaping ? leapSteering : acceleration) * Time.deltaTime);
 
         float vertical = velocity.y;
-        if (controller.isGrounded)
+        if (controller.isGrounded && Time.frameCount != leapFrame) // leaping off this frame, he is already on his way up
         {
             // A small downward push keeps the character on the ground on slopes.
             if (vertical < 0f) vertical = -2f;

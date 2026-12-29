@@ -38,6 +38,10 @@ public class WallRunner : MonoBehaviour
     public SoundSet jumpSound;
 
     public bool IsRunning => controller.WallSide != 0;
+    /// <summary>Points away from the wall he caught last.</summary>
+    public Vector3 WallNormal => normal;
+    /// <summary>How many times he caught a wall, to run along it or to kick off. The brawler watches this to follow him.</summary>
+    public int Catches { get; private set; }
 
     const float reach = 0.35f;     // how close he has to be to a wall to catch it
     const float gap = 0.1f;        // room between him and the wall while running
@@ -124,6 +128,7 @@ public class WallRunner : MonoBehaviour
 
     void Catch(RaycastHit hit, Vector3 sideways)
     {
+        Catches++;
         wall = usedWall = hit.collider;
         normal = usedNormal = hit.normal;
         along = sideways.sqrMagnitude > 0.01f ? sideways.normalized : Vector3.zero;

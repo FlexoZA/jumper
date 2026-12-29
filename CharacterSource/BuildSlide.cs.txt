@@ -1,0 +1,26 @@
+using System; using System.IO; using System.Linq; using System.Collections.Generic; using UnityEditor; using UnityEditor.Animations; using UnityEngine; using UnityEngine.InputSystem;
+// Sliding with Ctrl: the animation, the dust, the sound and the script on the player.
+public static class SlideBuild { const string T="Assets/ThirdPerson", A=T+"/AnimeCharacter";
+  // Leaning back, the right leg stretched out in front, the left one folded, the left hand behind him near the ground.
+  static AnimationClip Pose()=>Anime.Clip("Slide",.5f,16,true,(t,d)=>{ float w=Mathf.Sin(2*Mathf.PI*t), v=Mathf.Sin(4*Mathf.PI*t+1);
+      d["Hips"]=Anime.X(-36+.8f*w)*Anime.Y(-8); d["Spine"]=Anime.X(12); d["Chest"]=Anime.X(12+.8f*v)*Anime.Y(-6); d["Neck"]=Anime.X(6); d["Head"]=Anime.X(4)*Anime.Y(12);
+      Anime.Leg(d,1,44+w,8+1.5f*v,-6,3); Anime.Leg(d,-1,102+w,140,8,10);
+      Anime.Arm(d,-1,14,-46+2*w,16); Anime.Arm(d,1,16,34+3*w,58);
+      Anime.Scarf(d,t,74,12,2); return new Vector3(0,Mathf.Max(Anime.Ground(d),Seat-Anime.rest["Hips"].y),0); });
+  const float Seat=.2f; // the hips do not go lower than this
+  public static void Run(){ ShaderUtil.allowAsyncCompilation=false; AssetDatabase.Refresh();
+    var model=AssetDatabase.LoadAssetAtPath<GameObject>(A+"/AnimeCharacter.prefab"); foreach(var t in model.GetComponentsInChildren<Transform>()) if(t!=model.transform&&t.name!="Mesh"){ Anime.path[t.name]=AnimationUtility.CalculateTransformPath(t,model.transform); Anime.rest[t.name]=t.localPosition; }
+    var clip=Pose();
+    var ac=AssetDatabase.LoadAssetAtPath<AnimatorController>(A+"/AnimeCharacter.controller"); if(!ac.parameters.Any(p=>p.name=="Sliding")){ ac.AddParameter("Sliding",AnimatorControllerParameterType.Bool); var f=ac.layers[0].stateMachine; AnimatorState S(string n)=>f.states.First(s=>s.state.name==n).state;
+      var st=f.AddState("Slide"); st.motion=clip; var a=f.AddAnyStateTransition(st); a.AddCondition(AnimatorConditionMode.If,0,"Sliding"); a.duration=.1f; a.hasFixedDuration=true; a.hasExitTime=false; a.canTransitionToSelf=false;
+      foreach(var (to,m,time) in new[]{("Move",AnimatorConditionMode.If,.2f),("Jump",AnimatorConditionMode.IfNot,.12f)}){ var o=st.AddTransition(S(to)); o.AddCondition(AnimatorConditionMode.IfNot,0,"Sliding"); o.AddCondition(m,0,"Grounded"); o.duration=time; o.hasFixedDuration=true; o.hasExitTime=false; } EditorUtility.SetDirty(ac); }
+    SoundBuild.Edit(T+"/Player.prefab",g=>{ var s=g.GetComponent<PlayerSlide>(); if(!s) s=g.AddComponent<PlayerSlide>(); s.controller=g.GetComponent<ThirdPersonController>(); s.controller.sprintSlowdown=4; s.neededSpeed=3.4f; s.animator=g.GetComponent<Health>().animator;
+      s.slideAction=new InputAction("Slide",InputActionType.Button); foreach(var b in new[]{"<Keyboard>/leftCtrl","<Keyboard>/rightCtrl","<Keyboard>/c","<Gamepad>/rightStickPress"}) s.slideAction.AddBinding(b);
+      var au=SoundBuild.Src(g.transform,"Slide Sound",new Vector3(0,.1f,0),4,40); au.clip=SoundBuild.Clip("SlideLoop"); au.loop=true; au.volume=0; s.slideSound=au; s.jumpSource=SoundBuild.Src(g.transform,"Feet Sound",new Vector3(0,.1f,0),4,40); s.jumpSound=SoundBuild.Set("Land",2,.6f,.08f);
+      var old=g.transform.Find("Slide Dust"); if(old) UnityEngine.Object.DestroyImmediate(old.gameObject); var mat=AssetDatabase.LoadAssetAtPath<Material>(T+"/Brawler/Materials/BrawlerDust.mat"); Color d1=new Color32(0xD8,0xE0,0xB4,255), d2=new Color32(0xB4,0xC8,0x8C,255);
+      var p=FireBuild.PS("Slide Dust",g.transform,mat,.25f,.5f,.4f,1.6f,.16f,.42f,FireBuild.G((0,d1,1),(.5f,d2,.8f),(1,d2,0)),new AnimationCurve(new Keyframe(0,.4f),new Keyframe(.35f,1),new Keyframe(1,.3f)),0,55,true,.16f,-.03f,1.5f); p.transform.localPosition=new Vector3(0,.08f,.25f); p.transform.localRotation=Quaternion.Euler(-60,180,0); var m=p.main; m.playOnAwake=false; s.dust=p; });
+    AssetDatabase.SaveAssets(); Debug.Log("SLIDE_DONE"); }
+  // Pictures of the pose from a few sides.
+  public static void Shots(){ UnityEditor.SceneManagement.EditorSceneManager.OpenScene(T+"/ThirdPerson.unity"); var p=GameObject.Find("Player"); var g=p.GetComponentInChildren<Animator>().gameObject; var cam=new GameObject().AddComponent<Camera>(); cam.nearClipPlane=.05f; cam.fieldOfView=28;
+    AssetDatabase.LoadAssetAtPath<AnimationClip>(A+"/Animations/Slide.anim").SampleAnimation(g,.1f); var sm=g.GetComponentInChildren<SkinnedMeshRenderer>(true); var bk=new Mesh(); sm.BakeMesh(bk,true); Debug.Log($"SLIDE pose bottom {sm.transform.TransformPoint(bk.bounds.min).y:F3} top {sm.transform.TransformPoint(bk.bounds.max).y:F3}"); var tg=new GameObject(); tg.transform.SetPositionAndRotation(sm.transform.position,sm.transform.rotation); tg.AddComponent<MeshFilter>().sharedMesh=bk; tg.AddComponent<MeshRenderer>().sharedMaterials=sm.sharedMaterials; sm.enabled=false;
+    var rt=new RenderTexture(560,420,24){antiAliasing=4}; var x=new Texture2D(1680,420,TextureFormat.RGB24,false); int i=0; foreach(var yaw in new[]{-90f,-35f,160f}){ var q=Quaternion.Euler(8,p.transform.eulerAngles.y+yaw,0); cam.transform.SetPositionAndRotation(p.transform.position+Vector3.up*.55f-q*Vector3.forward*3.6f,q); cam.targetTexture=rt; cam.Render(); cam.Render(); RenderTexture.active=rt; x.ReadPixels(new Rect(0,0,560,420),560*i++,0); } x.Apply(); File.WriteAllBytes("shot_slide.png",x.EncodeToPNG()); } }

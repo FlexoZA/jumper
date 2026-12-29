@@ -29,13 +29,13 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _OutlineWidth: 2
-    - _RimStrength: 0.7
+    - _OutlineWidth: 1.8
+    - _RimStrength: 0.8
     - _ShadeEdge: 0.05
     - _ShadeSoftness: 0.03
     - _ShineStrength: 0
     m_Colors:
-    - _BaseColor: {r: 0.16470589, g: 0.16470589, b: 0.2, a: 1}
+    - _BaseColor: {r: 0.13725491, g: 0.13725491, b: 0.17254902, a: 1}
     - _Flash: {r: 1, g: 1, b: 1, a: 0}
     - _OutlineColor: {r: 0.2, g: 0.1882353, b: 0.24705882, a: 1}
     - _ShadeColor: {r: 0.6039216, g: 0.5764706, b: 0.7058824, a: 1}

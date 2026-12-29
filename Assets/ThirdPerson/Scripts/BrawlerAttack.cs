@@ -4,7 +4,7 @@ using UnityEngine.AI;
 
 /// <summary>
 /// The brawler's attacks. His normal attack is a quick punch when the player is within reach, sometimes two in a row.
-/// Now and then he does his special move: from a distance he crouches, leaps at the player and punches as he lands.
+/// Now and then he does his special move: from a distance he crouches, leaps at the player and brings both fists down as he lands.
 /// Hitting him does not stop an attack, only knocking him out does.
 /// BrawlerController asks this script now and then whether it is time to attack.
 /// </summary>
@@ -22,6 +22,8 @@ public class BrawlerAttack : MonoBehaviour
     public float leapKnockback = 10f;
     [Tooltip("How far his fist reaches when he lands, in metres.")]
     public float leapReach = 2.2f;
+    [Tooltip("How far in front of the player he lands, in metres. That is where his fists come down.")]
+    public float landingGap = 1.35f;
     [Tooltip("Shortest and longest time between two leaps, in seconds.")]
     public float shortestLeapWait = 8f;
     public float longestLeapWait = 14f;
@@ -34,6 +36,8 @@ public class BrawlerAttack : MonoBehaviour
     public float punchDamage = 10f;
     public float punchKnockback = 6f;
     public float punchReach = 2.3f;
+    [Tooltip("How far from the player he wants to be when his fist lands, in metres. About as far as his arm reaches.")]
+    public float punchGap = 1.55f;
     [Tooltip("How far he can step forward with a punch, in metres.")]
     public float punchStep = 1.2f;
     [Tooltip("How often a second punch with his other fist follows. 0 is never, 1 is always.")]
@@ -194,12 +198,12 @@ public class BrawlerAttack : MonoBehaviour
         RestFromLeap();
     }
 
-    /// <summary>Where he has to land so that somebody standing there is right in front of his fist.</summary>
+    /// <summary>Where he has to land so that somebody standing there is right in front of his fists.</summary>
     Vector3 LandingFor(Vector3 player)
     {
         Vector3 back = transform.position - player;
         back.y = 0f;
-        return player + back.normalized * 1.35f;
+        return player + back.normalized * landingGap;
     }
 
     static bool CanLandAt(Vector3 place) => NavMesh.SamplePosition(place, out _, 0.8f, NavMesh.AllAreas);
@@ -241,7 +245,7 @@ public class BrawlerAttack : MonoBehaviour
                 swingSound.Play(soundSource);
                 Vector3 to = target.transform.position - transform.position;
                 to.y = 0f;
-                step = Mathf.Clamp(to.magnitude - 1.55f, 0f, punchStep);
+                step = Mathf.Clamp(to.magnitude - punchGap, 0f, punchStep);
                 if (!CanLandAt(transform.position + transform.forward * step)) step = 0f;
             }
             if (stepping) controller.ForcedVelocity = transform.forward * (step / stepTime) + Vector3.down * 2f;

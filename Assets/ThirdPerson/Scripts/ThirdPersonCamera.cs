@@ -35,6 +35,11 @@ public class ThirdPersonCamera : MonoBehaviour
     float tilt, wantedTilt;          // leaning over, while running along a wall
     float shoulder = 1f, wantedShoulder = 1f; // 1 is over the right shoulder, -1 over the left
 
+    float sunk;
+
+    /// <summary>How far the camera sinks, in metres, for example during a slide.</summary>
+    public float Sink { get; set; }
+
     /// <summary>Leans the camera over by that many degrees, and looks over the shoulder away from the wall. Side: -1 left, 1 right, 0 none.</summary>
     public void Lean(int wallSide, float degrees)
     {
@@ -77,11 +82,12 @@ public class ThirdPersonCamera : MonoBehaviour
         pitch = Mathf.Clamp(pitch - look.y, minPitch, maxPitch);
 
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
-        Vector3 focus = target.position + Vector3.up * lookHeight;
+        float smooth = 1f - Mathf.Exp(-9f * Time.deltaTime);
+        sunk = Mathf.Lerp(sunk, Sink, smooth);
+        Vector3 focus = target.position + Vector3.up * (lookHeight - sunk);
         Vector3 backwards = rotation * Vector3.back;
 
         // Step sideways over the shoulder first, less if there is a wall on that side.
-        float smooth = 1f - Mathf.Exp(-9f * Time.deltaTime);
         tilt = Mathf.Lerp(tilt, wantedTilt, smooth);
         shoulder = Mathf.Lerp(shoulder, wantedShoulder, smooth);
         if (Mathf.Abs(tilt - wantedTilt) < 0.01f) tilt = wantedTilt;

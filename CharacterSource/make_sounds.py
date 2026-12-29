@@ -141,3 +141,5 @@ for i in range(2):                                                   # his fist 
     t = T(.5); n = len(t); k = 1+.1*i
     x = 1.3*sweep(t, 190*k, 42, 26)*env(t, .001, .09) + .75*noise(n, 90, 900*k)*env(t, .001, .035) + .5*noise(n, 900, 5000)*env(t, .001, .012) + .3*noise(n, 60, 300)*env(t, .004, .11)
     save(f'PunchHit{i+1}', x, .95, 1.9)
+t = T(1.5); n = len(t); rub = 1+.3*np.interp(t, np.linspace(0, 1.5, 31), (lambda r: np.append(r, r[0]))(rng.standard_normal(30)))   # sliding over grass, loops
+save('SlideLoop', (.8*noise(n, 180, 900) + .5*noise(n, 700, 3600))*rub + pops(n, rng.uniform(0, 1.5, 60), rng.uniform(.1, .5, 60), 1200, 6000, .004, True), .75, 1., True)

@@ -6,6 +6,7 @@ using UnityEngine.AI;
 /// Most of the time he hunts: he comes after the player to punch him. In between he rests, stalks
 /// (walks around the player while watching him) or runs to another place.
 /// Now and then he hops or flips, and sometimes he backs off when the player is close.
+/// When the player runs along a wall he goes after him the same way, with BrawlerWallRunner.
 /// Walking, turning, jumping and flipping come from ThirdPersonController, and his attacks from BrawlerAttack.
 /// </summary>
 public class BrawlerController : ThirdPersonController
@@ -27,6 +28,8 @@ public class BrawlerController : ThirdPersonController
 
     [Tooltip("His attacks. Without this he only moves around.")]
     public BrawlerAttack attack;
+    [Tooltip("Lets him follow the player over walls. Without this he stays on the ground.")]
+    public BrawlerWallRunner wallRun;
 
     [Header("Jumps and flips")]
     [Tooltip("Shortest and longest time between two hops, in seconds.")]
@@ -36,13 +39,13 @@ public class BrawlerController : ThirdPersonController
     [Range(0f, 1f)] public float flipChance = 0.6f;
 
     /// <summary>What he is doing at the moment.</summary>
-    public enum Plan { Rest, Stalk, Run, Hunt }
+    public enum Plan { Rest, Stalk, Run, Hunt, Follow, ClimbDown }
     public Plan Current { get; private set; }
 
     const float flipRoom = 5.5f;     // how far a flip at full speed carries him
     const float lowestHeight = -12f; // below this he has fallen off the world
 
-    NavMeshPath path;
+    NavMeshPath path, tryPath;
     int corner;
     Vector3 home, lastCheckedPosition, leapDirection;
     Quaternion homeRotation;
@@ -50,10 +53,13 @@ public class BrawlerController : ThirdPersonController
     bool stalkFast, leaping, hopNow;
     float planEnd, nextHopTime, nextBackOffTime, checkStuckTime, leapStart, newPathTime;
     float secondPressTime = float.MaxValue;
+    float checkHighTime, highPlace;
+    Vector3 downDirection;
 
     protected override void SetUp()
     {
         path = new NavMeshPath();
+        tryPath = new NavMeshPath();
         home = transform.position;
         homeRotation = transform.rotation;
         if (target == null)
@@ -123,6 +129,17 @@ public class BrawlerController : ThirdPersonController
         {
             StartRest(0.3f); // this is what he does after the attack
             return Vector3.zero;
+        }
+
+        if (FollowOverWalls(out Vector3 toStart))
+        {
+            sprint = true;
+            return toStart;
+        }
+        if (GetDown(out Vector3 down))
+        {
+            sprint = true;
+            return down;
         }
 
         if (IsGrounded && PlayerTooClose(out bool flipAway))
@@ -240,7 +257,7 @@ public class BrawlerController : ThirdPersonController
         sprint = distance > attack.punchFrom - 0.2f;
         strafe = distance < 5f; // close by he keeps his eyes on the player
         if (!attack.HasTarget) planEnd = 0f;
-        if (distance < 1.7f)
+        if (distance < attack.punchFrom - 0.6f)
         {
             FaceAim(0.1f);
             return Vector3.zero;
@@ -254,10 +271,85 @@ public class BrawlerController : ThirdPersonController
     {
         newPathTime = Time.time + 0.25f;
         corner = 1;
+        return FindPath(target.position, path);
+    }
+
+    bool FindPath(Vector3 place, NavMeshPath into)
+    {
         return NavMesh.SamplePosition(transform.position, out NavMeshHit start, 3f, NavMesh.AllAreas)
-            && NavMesh.SamplePosition(target.position, out NavMeshHit end, 2f, NavMesh.AllAreas)
-            && NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, path)
-            && path.status == NavMeshPathStatus.PathComplete;
+            && NavMesh.SamplePosition(place, out NavMeshHit end, 2f, NavMesh.AllAreas)
+            && NavMesh.CalculatePath(start.position, end.position, NavMesh.AllAreas, into)
+            && into.status == NavMeshPathStatus.PathComplete;
+    }
+
+    // ---------------------------------------------------------------- over the walls
+
+    /// <summary>When the player ran along a wall: to the place where he took off, and then the same way.</summary>
+    bool FollowOverWalls(out Vector3 direction)
+    {
+        direction = Vector3.zero;
+        if (wallRun == null || !IsGrounded || !wallRun.WantsToFollow(out Vector3 start))
+        {
+            if (Current == Plan.Follow) planEnd = 0f; // done, or given up
+            return false;
+        }
+
+        if (Current != Plan.Follow) newPathTime = 0f;
+        Current = Plan.Follow;
+        planEnd = Time.time + 0.5f;
+        strafe = false; // he looks where he runs
+        direction = start - transform.position;
+        direction.y = 0f;
+        direction.Normalize();
+        if (wallRun.IsAtStart)
+        {
+            wallRun.TakeOff();
+            return true;
+        }
+
+        if (Time.time > newPathTime)
+        {
+            newPathTime = Time.time + 0.25f;
+            corner = 1;
+            if (!FindPath(start, path))
+            {
+                wallRun.Forget();
+                planEnd = 0f;
+                return false;
+            }
+        }
+        Vector3 along = AlongRoute();
+        if (along != Vector3.zero) direction = along;
+        return true;
+    }
+
+    /// <summary>From a place that only the walls lead to, such as the top of the tower, he runs off the edge to get down.</summary>
+    bool GetDown(out Vector3 direction)
+    {
+        direction = downDirection;
+        if (Current == Plan.ClimbDown)
+        {
+            if (Time.time < planEnd && transform.position.y > highPlace - 1f) return true;
+            planEnd = 0f;
+            Current = Plan.Rest;
+            return false;
+        }
+        if (!IsGrounded || transform.position.y < home.y + 1f || Time.time < checkHighTime) return false;
+
+        checkHighTime = Time.time + 0.5f;
+        if (target != null && FindPath(target.position, tryPath) || FindPath(home, tryPath)) return false;
+
+        Vector3 to = ToTarget();
+        bool playerIsLower = target != null && target.position.y < transform.position.y - 1f;
+        if (!playerIsLower || to.magnitude < 1f || Random.value < 0.25f) to = home - transform.position; // now and then another way, in case something is in between
+        to.y = 0f;
+        downDirection = to.normalized;
+        highPlace = transform.position.y;
+        Current = Plan.ClimbDown;
+        strafe = false;
+        planEnd = Time.time + 3f;
+        direction = downDirection;
+        return true;
     }
 
     void StartStalk(Vector2 way, float seconds)
@@ -296,7 +388,7 @@ public class BrawlerController : ThirdPersonController
     void LookIfStuck()
     {
         if (Time.time < checkStuckTime) return;
-        bool waiting = Current == Plan.Rest || Current == Plan.Hunt && ToTarget().magnitude < 2.5f;
+        bool waiting = Current == Plan.Rest || Current == Plan.Hunt && ToTarget().magnitude < (attack != null ? attack.punchFrom + 0.2f : 2.5f);
         bool stuck = !waiting && Vector3.Distance(transform.position, lastCheckedPosition) < 0.4f;
         lastCheckedPosition = transform.position;
         checkStuckTime = Time.time + 0.8f;
