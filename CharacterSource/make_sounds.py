@@ -146,3 +146,16 @@ save('SlideLoop', (.8*noise(n, 180, 900) + .5*noise(n, 700, 3600))*rub + pops(n,
 t = T(1.1); n = len(t)                                               # going up a level: four quick rising notes with a bit of sparkle
 save('LevelUp', sum(np.sin(2*np.pi*f*t)*env(t, .004, .10+.09*(i == 3), .085*i) + .35*np.sin(4*np.pi*f*t)*env(t, .003, .07, .085*i) for i, f in enumerate((523, 659, 784, 1047))) \
      + .10*noise(n, 4000, 11000)*env(t, .01, .25, .25), .8, 1.1)
+
+t = T(1.5); n = len(t)                                                # the ground breaks open under the brawler: a crack, then earth and stones
+save('GroundBreak1', 1.3*sweep(t, 110, 30, 9)*env(t, .004, .30) + .9*noise(n, 45, 400)*env(t, .004, .34) + .7*noise(n, 500, 5000)*env(t, .001, .05) \
+     + pops(n, .02+rng.exponential(.28, 70), rng.uniform(.08, .5, 70), 350, 2800, .009), .95, 1.7)
+t = T(1.25); n = len(t); u = t/1.25                                   # his roar once he is out: like the growl, but longer, higher and with his mouth open
+f = (70+42*np.sin(np.pi*np.minimum(1, u*1.25))**1.5)*(1+.06*noise(n, 3, 34)); ph = np.cumsum(f)/SR
+throat = np.tanh(3.0*sum(np.sin(2*np.pi*h*ph+.7*h*h)/h**.65 for h in range(1, 34)))*(.7+.3*np.sin(2*np.pi*np.cumsum(33+10*u)/SR))
+spec = np.fft.rfft(throat+.55*noise(n, 150, 3000)); q = np.fft.rfftfreq(n, 1/SR)
+mouth = sum(a*np.exp(-((q-c)/w)**2) for a, c, w in ((.9, 330, 200), (1, 820, 260), (.55, 1500, 380), (.22, 2700, 700)))
+save('BrawlerRoar1', np.fft.irfft(spec*mouth, n)*np.minimum(1, t/.09)*np.minimum(1, (1.25-t)/.42), .95, 1.9)
+t = T(1.3); n = len(t)                                                # an enemy ranks up: a deep drum and three low brassy notes that climb
+brass = lambda f, at, d: np.tanh(1.6*sum(np.sin(2*np.pi*f*h*t+.4*h)/h**1.1 for h in range(1, 9)))*env(t, .015, d, at)
+save('RankUp', .55*brass(98, .02, .16) + .55*brass(117, .20, .16) + .65*brass(147, .38, .34) + 1.1*sweep(t, 130, 38, 12)*env(t, .003, .20) + .9*sweep(t, 130, 38, 12)*env(t, .003, .2, .38), .85, 1.3)

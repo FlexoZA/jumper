@@ -102,9 +102,13 @@ public class RivalController : ThirdPersonController
     float newRouteTime, checkStuckTime, nextHopTime;
     Vector3 lastCheckedPosition, home;
     bool attacking, hop;
+    WayDown wayDown; // off the highway or a roof, when he landed there
 
     Vector3 beamDirection;       // where the beams point, zero when he does not use them
     float beamReadyTime;
+
+    /// <summary>How fast his normal attack is: how soon the next one comes and how long he charges up. EnemyRank raises it.</summary>
+    public float AttackSpeed { get; set; } = 1f;
 
     /// <summary>True while the two beams are on.</summary>
     public bool IsBeaming { get; private set; }
@@ -119,9 +123,11 @@ public class RivalController : ThirdPersonController
 
     protected override void SetUp()
     {
+        WalkableArea.Ensure();
         path = new NavMeshPath();
         reachable = new NavMeshPath();
         home = transform.position;
+        wayDown = new WayDown(this, home, () => Teleport(home, transform.rotation));
         if (target == null)
             target = GameObject.FindWithTag("Player").GetComponent<Health>();
     }
@@ -132,6 +138,12 @@ public class RivalController : ThirdPersonController
     {
         attacking = false;
         StopBeams();
+    }
+
+    protected override void Update()
+    {
+        if (!ExitDialog.IsOpen) wayDown.Tick(!attacking && !IsFlipping);
+        base.Update();
     }
 
     protected override float AimYaw
@@ -349,8 +361,8 @@ public class RivalController : ThirdPersonController
     {
         while (true)
         {
-            yield return new WaitForSeconds(Random.Range(shortestWait, longestWait));
-            while (IsFlipping || evading || !CanSeeTarget()) yield return null;
+            yield return new WaitForSeconds(Random.Range(shortestWait, longestWait) / AttackSpeed);
+            while (IsFlipping || evading || wayDown.IsLeaping || !CanSeeTarget()) yield return null;
 
             if (pound.IsReady && Random.value < poundChance && CanReachTarget()) yield return Pound();
             else if (Time.time > beamReadyTime && Random.value < beamChance) yield return Beams();
@@ -392,10 +404,11 @@ public class RivalController : ThirdPersonController
         animator.SetBool(Charging, true);
         chargeSparks.Play();
         chargeSound.Play();
-        FaceAim(chargeTime + 0.5f);
+        float charge = Mathf.Max(aimLockTime, chargeTime / AttackSpeed);
+        FaceAim(charge + 0.5f);
 
         float started = Time.time;
-        while (Time.time < started + chargeTime - aimLockTime)
+        while (Time.time < started + charge - aimLockTime)
         {
             if (Interrupted(started)) yield break;
             yield return null;

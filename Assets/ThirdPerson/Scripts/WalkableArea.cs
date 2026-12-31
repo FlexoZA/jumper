@@ -13,9 +13,23 @@ public class WalkableArea : MonoBehaviour
     public Vector3 size = new Vector3(300f, 60f, 300f);
 
     NavMeshDataInstance instance;
+    static WalkableArea current;
 
-    void OnEnable()
+    /// <summary>Works it out once for the whole scene. Enemies call this when they appear, and it stays when they are gone.</summary>
+    public static void Ensure()
     {
+        if (current != null) return;
+        WalkableArea own = FindAnyObjectByType<WalkableArea>(); // a scene can have its own, with its own size
+        if (own != null) own.WorkOut();
+        else new GameObject("Walkable Area").AddComponent<WalkableArea>();
+    }
+
+    void OnEnable() => WorkOut();
+
+    void WorkOut()
+    {
+        if (current != null) return; // one is enough
+        current = this;
         var sources = new List<NavMeshBuildSource>();
         var area = new Bounds(Vector3.zero, size);
         NavMeshBuilder.CollectSources(area, Physics.DefaultRaycastLayers, NavMeshCollectGeometry.PhysicsColliders, 0,
@@ -29,5 +43,10 @@ public class WalkableArea : MonoBehaviour
         instance = NavMesh.AddNavMeshData(data);
     }
 
-    void OnDisable() => instance.Remove();
+    void OnDisable()
+    {
+        if (current != this) return;
+        instance.Remove();
+        current = null;
+    }
 }

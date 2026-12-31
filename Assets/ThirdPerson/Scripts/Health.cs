@@ -26,6 +26,8 @@ public class Health : MonoBehaviour
     public RectTransform barFill;
     [Tooltip("Optional message that shows while knocked out.")]
     public GameObject knockedOutMessage;
+    [Tooltip("Optional. He crawls out of the ground when he comes back.")]
+    public BrawlerCrawlOut crawlOut;
 
     [Header("Sound")]
     public AudioSource soundSource;
@@ -37,6 +39,12 @@ public class Health : MonoBehaviour
 
     public float Current { get; private set; }
     public bool IsDown { get; private set; }
+    /// <summary>When false he stays down after being knocked out. Rounds uses it for the last time.</summary>
+    public bool ComesBack { get; set; } = true;
+    /// <summary>He stands at his starting place again, after a knockout or a fall.</summary>
+    public event Action CameBack;
+    /// <summary>While true nothing can hurt him.</summary>
+    public bool Protected { get; set; }
     /// <summary>When he was last hurt, in game time.</summary>
     public float LastHitTime { get; private set; } = -100f;
 
@@ -66,7 +74,7 @@ public class Health : MonoBehaviour
     /// <summary>"attacker" is who gets the kill when this knocks him out.</summary>
     public void TakeHit(float damage, Vector3 push, Transform attacker = null)
     {
-        if (IsDown || Time.time < safeUntil) return;
+        if (IsDown || Protected || Time.time < safeUntil) return;
         hitSound.Play(soundSource);
         Hurt(damage, push, attacker);
     }
@@ -74,7 +82,7 @@ public class Health : MonoBehaviour
     /// <summary>One of many light hits quickly after each other, from a barrage or a beam. Not every one makes a sound.</summary>
     public void TakeSmallHit(float damage, Vector3 push, Transform attacker = null)
     {
-        if (IsDown || Time.time < safeUntil) return;
+        if (IsDown || Protected || Time.time < safeUntil) return;
         if (Time.time >= nextSmallSound)
         {
             nextSmallSound = Time.time + 0.35f;
@@ -112,7 +120,7 @@ public class Health : MonoBehaviour
         yield return new WaitForSeconds(fallTime);
         fallSound.Play(soundSource);
         yield return new WaitForSeconds(Mathf.Max(0f, respawnDelay - fallTime));
-        ComeBack();
+        if (ComesBack) ComeBack();
     }
 
     void ComeBack()
@@ -123,8 +131,11 @@ public class Health : MonoBehaviour
         if (knockedOutMessage != null) knockedOutMessage.SetActive(false);
         Current = maxHealth;
         IsDown = false;
-        safeUntil = Time.time + safeTime;
+        bool crawls = crawlOut != null && crawlOut.isActiveAndEnabled;
+        safeUntil = crawls ? 0f : Time.time + safeTime;
         ShowHealth();
+        if (crawls) crawlOut.Begin(); // he cannot be hurt until he is out
+        CameBack?.Invoke();
     }
 
     void Update()

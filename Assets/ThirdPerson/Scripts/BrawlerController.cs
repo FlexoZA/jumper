@@ -39,13 +39,13 @@ public class BrawlerController : ThirdPersonController
     [Range(0f, 1f)] public float flipChance = 0.6f;
 
     /// <summary>What he is doing at the moment.</summary>
-    public enum Plan { Rest, Stalk, Run, Hunt, Follow, ClimbDown }
+    public enum Plan { Rest, Stalk, Run, Hunt, Follow }
     public Plan Current { get; private set; }
 
     const float flipRoom = 5.5f;     // how far a flip at full speed carries him
     const float lowestHeight = -12f; // below this he has fallen off the world
 
-    NavMeshPath path, tryPath;
+    NavMeshPath path;
     int corner;
     Vector3 home, lastCheckedPosition, leapDirection;
     Quaternion homeRotation;
@@ -53,23 +53,20 @@ public class BrawlerController : ThirdPersonController
     bool stalkFast, leaping, hopNow;
     float planEnd, nextHopTime, nextBackOffTime, checkStuckTime, leapStart, newPathTime;
     float secondPressTime = float.MaxValue;
-    float checkHighTime, highPlace;
-    Vector3 downDirection;
+    WayDown wayDown; // from a place that only the walls lead to, such as the top of the tower
 
     protected override void SetUp()
     {
         path = new NavMeshPath();
-        tryPath = new NavMeshPath();
         home = transform.position;
+        wayDown = new WayDown(this, home, GoHome);
         homeRotation = transform.rotation;
         if (target == null)
         {
             GameObject player = GameObject.FindWithTag("Player");
             if (player != null) target = player.transform;
         }
-        // Somebody has to work out where characters can walk. Usually the rival already does.
-        if (wander && FindAnyObjectByType<WalkableArea>() == null)
-            gameObject.AddComponent<WalkableArea>();
+        if (wander) WalkableArea.Ensure();
 
         planEnd = Time.time + 1.5f;
         nextHopTime = Time.time + Random.Range(shortestHopWait, longestHopWait);
@@ -95,14 +92,25 @@ public class BrawlerController : ThirdPersonController
 
     protected override void Update()
     {
+        // Not while he follows the player over the walls, and he stays when the player is up there with him.
+        if (!ExitDialog.IsOpen && wander)
+            wayDown.Tick(!leaping && !IsFlipping && Current != Plan.Follow && (attack == null || !attack.IsBusy), target);
         base.Update();
         if (transform.position.y < lowestHeight)
         {
             leaping = false;
             if (attack != null) attack.Stop();
             if (TryGetComponent(out Health health)) health.CountFall();
-            Teleport(home, homeRotation);
+            if (TryGetComponent(out EnemyRank rank)) rank.Lose();
+            GoHome();
         }
+    }
+
+    /// <summary>Back to his starting place, where he crawls out of the ground.</summary>
+    void GoHome()
+    {
+        Teleport(home, homeRotation);
+        if (TryGetComponent(out BrawlerCrawlOut crawlOut)) crawlOut.Begin();
     }
 
     protected override Vector3 ReadMovement(out bool sprint, out bool jump)
@@ -136,11 +144,6 @@ public class BrawlerController : ThirdPersonController
         {
             sprint = true;
             return toStart;
-        }
-        if (GetDown(out Vector3 down))
-        {
-            sprint = true;
-            return down;
         }
 
         if (IsGrounded && PlayerTooClose(out bool flipAway))
@@ -321,35 +324,6 @@ public class BrawlerController : ThirdPersonController
         }
         Vector3 along = AlongRoute();
         if (along != Vector3.zero) direction = along;
-        return true;
-    }
-
-    /// <summary>From a place that only the walls lead to, such as the top of the tower, he runs off the edge to get down.</summary>
-    bool GetDown(out Vector3 direction)
-    {
-        direction = downDirection;
-        if (Current == Plan.ClimbDown)
-        {
-            if (Time.time < planEnd && transform.position.y > highPlace - 1f) return true;
-            planEnd = 0f;
-            Current = Plan.Rest;
-            return false;
-        }
-        if (!IsGrounded || transform.position.y < home.y + 1f || Time.time < checkHighTime) return false;
-
-        checkHighTime = Time.time + 0.5f;
-        if (target != null && FindPath(target.position, tryPath) || FindPath(home, tryPath)) return false;
-
-        Vector3 to = ToTarget();
-        bool playerIsLower = target != null && target.position.y < transform.position.y - 1f;
-        if (!playerIsLower || to.magnitude < 1f || Random.value < 0.25f) to = home - transform.position; // now and then another way, in case something is in between
-        to.y = 0f;
-        downDirection = to.normalized;
-        highPlace = transform.position.y;
-        Current = Plan.ClimbDown;
-        strafe = false;
-        planEnd = Time.time + 3f;
-        direction = downDirection;
         return true;
     }
 

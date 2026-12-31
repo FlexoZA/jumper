@@ -41,6 +41,10 @@ public class PlayerLevel : MonoBehaviour
 
     float messageStart = -100f, killTime = -100f;
 
+    Color ownColor;
+
+    void Awake() => ownColor = messageTitle.color;
+
     void OnEnable() => Health.Killed += CountKill;
     void OnDisable() => Health.Killed -= CountKill;
 
@@ -56,14 +60,22 @@ public class PlayerLevel : MonoBehaviour
         if (level > Level)
         {
             Level = level;
-            messageStart = Time.time;
             bool lightning = hero.Current == HeroKind.Lightning;
-            messageTitle.text = level == highestLevel ? "MAX LEVEL!" : "LEVEL UP!";
-            messageDetail.text = $"{(lightning ? "Lightning bolt" : "Fireball")} level {level}: {Mathf.RoundToInt((AttackSpeed - 1f) * 100f)}% faster";
+            ShowMessage(level == highestLevel ? "MAX LEVEL!" : "LEVEL UP!",
+                $"{(lightning ? "Lightning bolt" : "Fireball")} level {level}: {Mathf.RoundToInt((AttackSpeed - 1f) * 100f)}% faster", ownColor);
             levelEffect.Play(true);
             levelSound.Play(soundSource);
         }
         Show();
+    }
+
+    /// <summary>Shows a big message for a moment. The rival and the brawler use it too when they rank up.</summary>
+    public void ShowMessage(string title, string detail, Color color)
+    {
+        messageStart = Time.time;
+        messageTitle.text = title;
+        messageTitle.color = color;
+        messageDetail.text = detail;
     }
 
     void Show()

@@ -7,8 +7,8 @@ public class CityTests
     {
         UnityEditor.ShaderUtil.allowAsyncCompilation = false; UnityEditor.EditorUtility.audioMasterMute = true; Application.runInBackground = true;
         var s = InputSystem.settings; s.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus; s.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
-        HeroSelect.Picked = HeroKind.Fire; var w = System.Diagnostics.Stopwatch.StartNew(); yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/City/City.unity", new LoadSceneParameters(LoadSceneMode.Single)); Debug.Log($"RES loading took {w.ElapsedMilliseconds} ms");
-        kb = InputSystem.AddDevice<Keyboard>(); kb.MakeCurrent(); p = GameObject.FindWithTag("Player").transform; cc = p.GetComponent<CharacterController>(); pc = p.GetComponent<ThirdPersonController>(); walls = p.GetComponent<WallRunner>(); cam = Camera.main.transform; look = cam.GetComponent<ThirdPersonCamera>(); rival = GameObject.Find("Rival"); brawler = GameObject.Find("Brawler");
+        HeroSelect.Picked = HeroKind.Fire; Rounds.Enabled = TestContext.CurrentContext.Test.Name.StartsWith("Rounds"); var w = System.Diagnostics.Stopwatch.StartNew(); yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/City/City.unity", new LoadSceneParameters(LoadSceneMode.Single)); Debug.Log($"RES loading took {w.ElapsedMilliseconds} ms");
+        kb = InputSystem.AddDevice<Keyboard>(); kb.MakeCurrent(); p = GameObject.FindWithTag("Player").transform; cc = p.GetComponent<CharacterController>(); pc = p.GetComponent<ThirdPersonController>(); walls = p.GetComponent<WallRunner>(); cam = Camera.main.transform; look = cam.GetComponent<ThirdPersonCamera>(); rival = GameObject.Find("Rival"); brawler = GameObject.Find("Brawler"); if (Rounds.Enabled) { Time.captureDeltaTime = 1 / 60f; yield break; }
         if (!TestContext.CurrentContext.Test.Name.StartsWith("Everybody")) { rival.SetActive(false); brawler.SetActive(false); } Time.captureDeltaTime = 1 / 60f; yield return null;
     }
     [UnityTearDown] public IEnumerator Down() { Time.captureDeltaTime = 0; InputSystem.RemoveDevice(kb); yield return null; }
@@ -59,5 +59,69 @@ public class CityTests
         Keys(); Debug.Log($"RES in 30 s the rival went {gone[rival]:F0} m and the brawler {gone[brawler]:F0} m, lowest {low:F2}, they end at {rival.transform.position} and {brawler.transform.position}, player at {p.position}");
         // How long one picture takes at the size of the screen, with the camera in a few places.
         Time.captureDeltaTime = 0; ((Behaviour)look).enabled = false; var c = Camera.main; var rt = new RenderTexture(2560, 1080, 24); var px = new Texture2D(1, 1); foreach (var (n, at, to) in new[] { ("start", new Vector3(.7f, 2.6f, -19.5f), new Vector3(0, 2, 0)), ("roof", new Vector3(22, 12, -52), new Vector3(0, 3, 10)) }) { cam.position = at; cam.LookAt(to); c.targetTexture = rt; void R(int k) { for (int i = 0; i < k; i++) c.Render(); RenderTexture.active = rt; px.ReadPixels(new Rect(0, 0, 1, 1), 0, 0); } R(15); var w = System.Diagnostics.Stopwatch.StartNew(); R(100); Debug.Log($"RES one picture from {n} takes {w.Elapsed.TotalMilliseconds / 100:F2} ms"); RenderTexture.active = null; c.targetTexture = null; yield return null; }
+    }
+
+    /// <summary>The brawler crawls out of the ground where the map puts him, and nothing is in the way of the hole.</summary>
+    [UnityTest, Timeout(100000)] public IEnumerator EverybodyCrawls()
+    {
+        var c = brawler.GetComponent<BrawlerCrawlOut>(); var b = brawler.transform; Assert.IsTrue(c.IsCrawling); var hole = b.position - b.forward * c.holeBehind; foreach (var o in Physics.OverlapSphere(hole + Vector3.up * 1.2f, 1.1f)) if (!(o is CharacterController)) Debug.Log("RES FAIL in the way of the hole: " + o.name);
+        ((Behaviour)look).enabled = false; int n = 0; float t = 0; for (; c.IsCrawling && t < 8; t += Time.deltaTime) { if (n < 4 && t > new[] { .55f, 1.9f, 2.4f, 3.4f }[n]) { n++; var m = b.position - b.forward * .6f; cam.position = m + b.forward * 4.8f + b.right * 2.4f + Vector3.up * 2f; cam.LookAt(m + Vector3.up * .9f); Shot("t_crawl" + n); } yield return null; }
+        Assert.Less(Mathf.Abs(t - 3.9f), .2f); var from = b.position; yield return For(5); Assert.Greater((b.position - from).magnitude, .5f); Debug.Log($"RES ok   crawled out in {t:F1} s and went {(b.position - from).magnitude:F1} m after that");
+    }
+
+    /// <summary>In the city too, whoever knocks the player out ranks up.</summary>
+    [UnityTest, Timeout(100000)] public IEnumerator EverybodyRanks()
+    {
+        yield return For(4.5f); var h = p.GetComponent<Health>(); int n = 0;
+        foreach (var who in new[] { brawler, rival, brawler }) { for (int i = 0; i < 600 && h.IsDown; i++) yield return null; yield return For(1.7f); h.TakeHit(999, Vector3.zero, who.transform); n++; yield return For(.3f); foreach (var c in p.GetComponentsInChildren<Canvas>()) { c.renderMode = RenderMode.ScreenSpaceCamera; c.worldCamera = Camera.main; c.planeDistance = .5f; } Canvas.ForceUpdateCanvases(); Shot("t_rank" + n); }
+        Assert.AreEqual(2, brawler.GetComponent<EnemyRank>().Rank); Assert.AreEqual(1, rival.GetComponent<EnemyRank>().Rank); Debug.Log("RES ok   ranks in the city: brawler 2, rival 1");
+    }
+
+    /// <summary>The last round in the city: wherever the player is, everybody appears on free ground that he can walk to. Also how long a picture takes with all five.</summary>
+    [UnityTest, Timeout(200000)] public IEnumerator RoundsPlaces()
+    {
+        var r = p.GetComponent<Rounds>(); r.StopAllCoroutines(); UnityEngine.Object.Destroy(rival); p.GetComponent<Health>().maxHealth = 99999; yield return null; var start = typeof(Rounds).GetMethod("StartRound", (System.Reflection.BindingFlags)52); var rnd = new System.Random(11); int tries = 0, placed = 0, bad = 0; float near = 99, far = 0;
+        foreach (var at in new[] { new Vector3(0, .1f, -18), new Vector3(39.6f, 6.1f, 18), new Vector3(-44, .2f, -30), new Vector3(21, 10.9f, -38), new Vector3(-24, .3f, 36), new Vector3(50, .2f, 40), new Vector3(18, .2f, -56), new Vector3(-50, .2f, 45) })
+        {
+            pc.Teleport(at, Quaternion.identity); yield return For(.4f); var from = p.position; var w = System.Diagnostics.Stopwatch.StartNew(); r.StartCoroutine((IEnumerator)start.Invoke(r, new object[] { 4 })); yield return For(1.6f); tries++;
+            var all = UnityEngine.Object.FindObjectsByType<ThirdPersonController>().Where(x => x != pc).ToArray(); Assert.AreEqual(5, all.Length); foreach (var e in all) { var h = e.GetComponent<Health>(); var home = (Vector3)typeof(Health).GetField("startPosition", (System.Reflection.BindingFlags)52).GetValue(h); placed++; float d = new Vector2(home.x - from.x, home.z - from.z).magnitude; near = Mathf.Min(near, d); far = Mathf.Max(far, d); if (home.y > .7f || !NavMesh.SamplePosition(home, out _, .6f, NavMesh.AllAreas)) { bad++; Debug.Log($"RES FAIL {e.name} at {home}"); } }
+            if (tries == 1) { yield return For(1.2f); Yaw(0); foreach (var c in p.GetComponentsInChildren<Canvas>()) { c.renderMode = RenderMode.ScreenSpaceCamera; c.worldCamera = Camera.main; c.planeDistance = .5f; } Canvas.ForceUpdateCanvases(); Shot("t_round1"); yield return For(2.5f); Shot("t_round2"); var cm = Camera.main; var rt = new RenderTexture(2560, 1080, 24); var px = new Texture2D(1, 1); cm.targetTexture = rt; void R(int k) { for (int i = 0; i < k; i++) cm.Render(); RenderTexture.active = rt; px.ReadPixels(new Rect(0, 0, 1, 1), 0, 0); } R(15); var sw = System.Diagnostics.Stopwatch.StartNew(); R(100); Debug.Log($"RES one picture with all five takes {sw.Elapsed.TotalMilliseconds / 100:F2} ms"); cm.targetTexture = null; RenderTexture.active = null; }
+            foreach (var e in all) UnityEngine.Object.Destroy(e.gameObject); yield return null;
+        }
+        Debug.Log($"RES {(bad == 0 ? "ok  " : "FAIL")} {placed} enemies at {tries} places of the player, {near:F1} to {far:F1} m from him"); Assert.AreEqual(0, bad);
+    }
+
+    /// <summary>The player stands under the highway. The rival's ground pound lands on top of it, and he has to get down again.</summary>
+    [UnityTest, Timeout(200000)] public IEnumerator EverybodyBridge()
+    {
+        brawler.SetActive(false); p.GetComponent<Health>().maxHealth = 99999; var home = rival.transform.position; var rc = rival.GetComponent<RivalController>(); var path = new NavMeshPath(); int stuck = 0, frames = 0; rc.StopAllCoroutines();
+        foreach (var (z, side) in new[] { (-50f, -5.5f), (-32f, -5.5f), (-18f, -9f), (-9f, -9f), (24f, -9f), (31f, -9f), (45f, -8f), (52f, -9f) })
+        {
+            pc.Teleport(new Vector3(40, .2f, z), Quaternion.identity); rc.Teleport(new Vector3(40 + side, .2f, z), Quaternion.identity); yield return For(.3f); var pd = rival.GetComponent<GroundPound>(); for (float t = 0; t < 12 && !pd.IsReady; t += Time.deltaTime) yield return null; rc.Teleport(new Vector3(40 + side, .2f, z), Quaternion.identity); pc.Teleport(new Vector3(40, .2f, z), Quaternion.identity); yield return null; yield return null;
+            rc.StartCoroutine((IEnumerator)typeof(RivalController).GetMethod("Pound", (System.Reflection.BindingFlags)52).Invoke(rc, null)); yield return null; while (pd.IsBusy) yield return null; typeof(RivalController).GetField("attacking", (System.Reflection.BindingFlags)52).SetValue(rc, false); float land = rival.transform.position.y; if (z == 24f) { Yaw(-60); pc.Teleport(new Vector3(52, .2f, 27), Quaternion.identity); ((Behaviour)look).enabled = false; cam.position = new Vector3(28, 7, 16); } float took = -1; for (float t = 0; t < 14; t += Time.deltaTime) { if (Free(rival.transform.position, home, path)) { took = t; break; } if (z == 24f) { cam.LookAt(rival.transform.position); if (rival.GetComponent<ThirdPersonController>().ForcedVelocity != null && ++frames % 12 == 6) Shot("t_leap" + frames / 12); } yield return null; }
+            if (took < 0) stuck++; Debug.Log($"RES {(took < 0 ? "FAIL" : "ok  ")} player under the highway at z {z}: lands at height {land:F1}, {(took < 0 ? "stuck at " + rival.transform.position : $"free after {took:F1} s")}");
+        }
+        Assert.AreEqual(0, stuck);
+    }
+    static bool Free(Vector3 at, Vector3 home, NavMeshPath path) => NavMesh.SamplePosition(at, out var a, .6f, NavMesh.AllAreas) && Mathf.Abs(a.position.y - at.y) < .5f && NavMesh.SamplePosition(home, out var b, 2, NavMesh.AllAreas) && NavMesh.CalculatePath(a.position, b.position, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete;
+
+    /// <summary>Puts the rival and the brawler on all high places that nobody can walk away from, and waits until they are down.</summary>
+    [UnityTest, Timeout(900000)] public IEnumerator EverybodyDown()
+    {
+        var home = p.position; var path = new NavMeshPath(); var spots = new List<Vector3>(); p.GetComponent<Health>().maxHealth = 999999;
+        for (float x = -58; x <= 58; x += 1f) for (float z = -58; z <= 58; z += 1f) foreach (var h in Physics.RaycastAll(new Vector3(x, 30, z), Vector3.down, 40).OrderBy(h => h.distance).Take(1).Where(h => h.normal.y > .75f && h.point.y > 1f && h.point.y < 13f && !(h.collider is CharacterController)))
+            { if (Physics.CheckCapsule(h.point + Vector3.up * .75f, h.point + Vector3.up * 1.9f, .5f)) continue; if (Free(h.point, home, path)) continue; if (spots.Any(s => Mathf.Abs(s.y - h.point.y) < .6f && new Vector2(s.x - x, s.z - z).magnitude < 7f)) continue; spots.Add(h.point); }
+        Debug.Log($"RES {spots.Count} high places"); brawler.GetComponent<BrawlerCrawlOut>().enabled = false; yield return For(4.5f);
+        foreach (var who in new[] { rival, brawler })
+        {
+            (who == rival ? brawler : rival).SetActive(false); who.SetActive(true); int bad = 0; float worst = 0; var cl = new List<GameObject> { who }; for (int i = 0; i < 5; i++) { var o = UnityEngine.Object.Instantiate(who, who.transform.position + Vector3.right * (i + 1) * 1.5f, Quaternion.identity); cl.Add(o); } yield return For(5);
+            for (int s = 0; s < spots.Count; s += cl.Count)
+            {
+                int n = Mathf.Min(cl.Count, spots.Count - s); var took = Enumerable.Repeat(-1f, n).ToArray(); pc.Teleport(home, Quaternion.identity); for (int i = 0; i < n; i++) cl[i].GetComponent<ThirdPersonController>().Teleport(spots[s + i] + Vector3.up * .08f, Quaternion.identity); yield return null;
+                for (float t = 0; t < 22 && took.Any(v => v < 0); t += Time.deltaTime) { yield return null; for (int i = 0; i < n; i++) if (took[i] < 0 && Free(cl[i].transform.position, home, path)) took[i] = t; }
+                for (int i = 0; i < n; i++) if (took[i] < 0) { bad++; Physics.Raycast(spots[s + i] + Vector3.up, Vector3.down, out var on, 3); Debug.Log($"RES FAIL {who.name} stuck at {cl[i].transform.position}, started at {spots[s + i]} on {on.collider?.name}"); } else worst = Mathf.Max(worst, took[i]);
+            }
+            Debug.Log($"RES {(bad == 0 ? "ok  " : "FAIL")} {who.name}: {spots.Count - bad} of {spots.Count} high places left, the slowest took {worst:F1} s"); foreach (var o in cl.Skip(1)) UnityEngine.Object.Destroy(o); who.SetActive(false);
+        }
     }
 }

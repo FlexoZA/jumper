@@ -63,6 +63,8 @@ public class BrawlerAttack : MonoBehaviour
     /// <summary>The numbers match the Attack parameter in the Animator.</summary>
     public enum Step { None = 0, Crouch = 1, Leap = 2, Smash = 3, Punch = 4, LeftPunch = 5 }
     public Step Current { get; private set; }
+    /// <summary>How fast his punches are: how soon the next one comes and how long he draws back. EnemyRank raises it.</summary>
+    public float AttackSpeed { get; set; } = 1f;
     public bool IsBusy => Current != Step.None;
     /// <summary>Whether there is somebody to fight who is not knocked out.</summary>
     public bool HasTarget => target != null && !target.IsDown;
@@ -71,6 +73,7 @@ public class BrawlerAttack : MonoBehaviour
     const float swingTime = 0.16f; // from the start of the smash until his fist is in front
 
     static readonly int Attack = Animator.StringToHash("Attack");
+    static readonly int PunchSpeed = Animator.StringToHash("PunchSpeed");
     static readonly RaycastHit[] hits = new RaycastHit[16];
     float punchReadyTime, leapReadyTime;
 
@@ -92,7 +95,7 @@ public class BrawlerAttack : MonoBehaviour
         if (controller.Frozen) Stop(); // knocked out
     }
 
-    void RestFromPunch() => punchReadyTime = Time.time + Random.Range(shortestPunchWait, longestPunchWait);
+    void RestFromPunch() => punchReadyTime = Time.time + Random.Range(shortestPunchWait, longestPunchWait) / AttackSpeed;
 
     void RestFromLeap()
     {
@@ -219,7 +222,7 @@ public class BrawlerAttack : MonoBehaviour
         if (again && !target.IsDown && Vector3.Distance(target.transform.position, transform.position) < punchFrom + 0.7f)
             yield return Swing(Step.LeftPunch, false);
 
-        yield return new WaitForSeconds(0.35f);
+        yield return new WaitForSeconds(0.35f / AttackSpeed);
         Set(Step.None);
         RestFromPunch();
     }
@@ -228,8 +231,9 @@ public class BrawlerAttack : MonoBehaviour
     IEnumerator Swing(Step fist, bool more)
     {
         const float stepTime = 0.2f, hitTime = 0.07f;
+        animator.SetFloat(PunchSpeed, AttackSpeed); // the animation keeps up
         Set(fist);
-        float total = drawBackTime + hitTime;
+        float total = (drawBackTime + hitTime) / AttackSpeed;
         float step = 0f;
         bool stepping = false;
         for (float t = 0f; t < total; t += Time.deltaTime)
@@ -257,7 +261,7 @@ public class BrawlerAttack : MonoBehaviour
         // A first punch hardly pushes, so the second one can follow.
         if (more) Strike(punchDamage, 2f, punchReach, 0f);
         else Strike(punchDamage, punchKnockback, punchReach, 2.5f);
-        yield return new WaitForSeconds(more ? 0.12f : 0.1f);
+        yield return new WaitForSeconds((more ? 0.12f : 0.1f) / AttackSpeed);
     }
 
     // ---------------------------------------------------------------- hitting
