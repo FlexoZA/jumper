@@ -22,6 +22,8 @@ public class FireballShooter : MonoBehaviour
     public float boltRange = 40f;
 
     [Header("Character")]
+    [Tooltip("Optional. The upgrade that makes the attack jump to one more enemy.")]
+    public ChainAttack chain;
     public ThirdPersonController controller;
     public Animator animator;
 
@@ -105,19 +107,26 @@ public class FireballShooter : MonoBehaviour
             StrikeBolt();
             yield break;
         }
-        Throw(fireballPrefab, hand, 0f);
+        Fireball ball = Throw(fireballPrefab, hand, 0f);
+        if (chain != null) ball.Hit = chain.Jump;
         throwSound.Play(soundSource);
     }
 
     void StrikeBolt()
     {
-        Vector3 end = Zap(transform.position + Vector3.up * 1.25f, boltRange, boltDamage, boltKnockback, false);
+        Vector3 end = Zap(transform.position + Vector3.up * 1.25f, boltRange, boltDamage, boltKnockback, false, out Health struck);
         Instantiate(boltPrefab).Strike(hand.position, end); // the bolt makes its own sound
+        if (chain != null && struck != null) chain.Jump(struck, end);
     }
 
     /// <summary>Lightning from that point to the crosshair. Hurts the first thing in the way and returns where it ends.</summary>
-    public Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small)
+    public Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small) =>
+        Zap(from, range, damage, knockback, small, out _);
+
+    /// <summary>"struck" is the character that was hurt, if there was one.</summary>
+    Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small, out Health struck)
     {
+        struck = null;
         Vector3 direction = (AimPoint() - from).normalized;
         RaycastHit nearest = default;
         float distance = range;
@@ -143,6 +152,7 @@ public class FireballShooter : MonoBehaviour
         {
             if (small) health.TakeSmallHit(damage, push, transform);
             else health.TakeHit(damage, push + Vector3.up * 2.5f, transform);
+            if (health.LastHitTime == Time.time) struck = health;
         }
         if (nearest.rigidbody != null) nearest.rigidbody.AddForceAtPosition(direction * knockback * 0.6f, nearest.point, ForceMode.VelocityChange);
         return nearest.point;

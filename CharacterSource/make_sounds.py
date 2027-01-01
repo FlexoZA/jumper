@@ -159,3 +159,9 @@ save('BrawlerRoar1', np.fft.irfft(spec*mouth, n)*np.minimum(1, t/.09)*np.minimum
 t = T(1.3); n = len(t)                                                # an enemy ranks up: a deep drum and three low brassy notes that climb
 brass = lambda f, at, d: np.tanh(1.6*sum(np.sin(2*np.pi*f*h*t+.4*h)/h**1.1 for h in range(1, 9)))*env(t, .015, d, at)
 save('RankUp', .55*brass(98, .02, .16) + .55*brass(117, .20, .16) + .65*brass(147, .38, .34) + 1.1*sweep(t, 130, 38, 12)*env(t, .003, .20) + .9*sweep(t, 130, 38, 12)*env(t, .003, .2, .38), .85, 1.3)
+t = T(.9); n = len(t)                                                 # an upgrade hops out of the brawler: three quick glassy notes that rise
+bell = lambda f, at, d: (np.sin(2*np.pi*f*t)+.45*np.sin(2*np.pi*2.76*f*t)*np.exp(-t*9)+.2*np.sin(2*np.pi*5.4*f*t)*np.exp(-t*16))*env(t, .003, d, at)
+save('DropAppear', .7*bell(784, 0, .16) + .8*bell(988, .09, .18) + .9*bell(1319, .18, .30), .7)
+t = T(1.2); n = len(t)                                                # the player picks it up: a rush of air, a chord and a spark
+save('DropTaken', sum(a*np.sin(2*np.pi*f*t)*env(t, .006, .32, at) for f, a, at in ((523, .6, .03), (784, .6, .09), (1047, .7, .15), (1568, .45, .21))) \
+     + .35*noise(n, 1500, 9000)*env(t, .10, .12) + .5*sweep(t, 220, 900, 7)*env(t, .01, .16), .75, 1.2)

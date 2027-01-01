@@ -77,6 +77,17 @@ public class CityTests
         Assert.AreEqual(2, brawler.GetComponent<EnemyRank>().Rank); Assert.AreEqual(1, rival.GetComponent<EnemyRank>().Rank); Debug.Log("RES ok   ranks in the city: brawler 2, rival 1");
     }
 
+    /// <summary>Wherever the brawler is knocked out, his drop lies where somebody can walk to, and the player can take it.</summary>
+    [UnityTest, Timeout(200000)] public IEnumerator EverybodyDrops()
+    {
+        rival.SetActive(false); yield return For(4.5f); var d = brawler.GetComponent<BrawlerDrop>(); d.chance = 1; var chain = p.GetComponent<ChainAttack>(); var home = p.position; var path = new NavMeshPath(); int bad = 0, n = 0; var knock = typeof(BrawlerDrop).GetMethod("KnockedOut", (System.Reflection.BindingFlags)52); var bc = brawler.GetComponent<BrawlerController>(); bc.enabled = false; brawler.GetComponent<BrawlerAttack>().enabled = false; brawler.GetComponent<CharacterController>().enabled = false;
+        foreach (var (him, me) in new[] { (new Vector3(0, .1f, -12), new Vector3(0, .1f, -18)), (new Vector3(39.6f, 6.1f, 18), new Vector3(39.6f, 6.1f, 22)), (new Vector3(21, 10.9f, -38), new Vector3(21, .2f, -56)), (new Vector3(21, 10.9f, -38), new Vector3(24, 10.9f, -40)), (new Vector3(-24, 3.5f, 36), new Vector3(-24, .3f, 32)), (new Vector3(0, -15, 70), new Vector3(0, .1f, -18)), (new Vector3(-44, 4f, -30), new Vector3(-44, .2f, -33)) })
+        {
+            brawler.transform.position = him; pc.Teleport(me, Quaternion.identity); yield return For(.2f); n++; knock.Invoke(d, new object[] { brawler.GetComponent<Health>(), p }); if (ChainPickup.Lying.Count == 0) { Debug.Log($"RES none for {him} with the player at {me}"); if (him.y < 1) bad++; continue; }
+            var at = ChainPickup.Lying[0].transform.position; bool ok = Free(at, home, path) || Free(at, me, path); yield return For(.8f); if (n == 1) Shot("t_drop"); pc.Teleport(at + Vector3.up * .1f, Quaternion.identity); yield return For(.3f); ok &= chain.Active && ChainPickup.Lying.Count == 0; if (!ok) bad++; Debug.Log($"RES {(ok ? "ok  " : "FAIL")} knocked out at {him}, player at {me}: lies at {at}"); typeof(ChainAttack).GetMethod("Lose", (System.Reflection.BindingFlags)52).Invoke(chain, null);
+        }
+        Assert.AreEqual(0, bad);
+    }
     /// <summary>The last round in the city: wherever the player is, everybody appears on free ground that he can walk to. Also how long a picture takes with all five.</summary>
     [UnityTest, Timeout(200000)] public IEnumerator RoundsPlaces()
     {

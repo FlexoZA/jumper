@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -34,6 +35,13 @@ public class Fireball : MonoBehaviour
     /// <summary>Who shot it. The fireball passes through its owner.</summary>
     [HideInInspector] public Transform owner;
 
+    /// <summary>Somebody it also passes through. It is not hurt by it either.</summary>
+    [HideInInspector] public Transform ignore;
+    /// <summary>When filled in, the fireball follows this character instead of flying straight ahead.</summary>
+    [HideInInspector] public Transform target;
+    /// <summary>It hurt somebody: who was closest to it, and where it exploded.</summary>
+    public Action<Health, Vector3> Hit;
+
     /// <summary>All fireballs that are flying right now. The rival uses this to dodge.</summary>
     public static readonly List<Fireball> InFlight = new List<Fireball>();
 
@@ -55,6 +63,12 @@ public class Fireball : MonoBehaviour
             return;
         }
 
+        if (target != null)
+        {
+            Vector3 way = target.position + Vector3.up * 1.2f - transform.position;
+            if (way.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(way);
+        }
+
         // Check the whole path covered this frame, so it cannot skip through thin walls.
         float step = speed * Time.deltaTime;
         int count = Physics.SphereCastNonAlloc(transform.position, radius, transform.forward, hits, step,
@@ -62,7 +76,7 @@ public class Fireball : MonoBehaviour
 
         float nearest = float.MaxValue;
         for (int i = 0; i < count; i++)
-            if ((owner == null || !hits[i].transform.IsChildOf(owner)) && hits[i].distance < nearest)
+            if (!PassesThrough(hits[i].transform) && hits[i].distance < nearest)
                 nearest = hits[i].distance;
 
         float reach = Mathf.Min(nearest, step);
@@ -83,15 +97,20 @@ public class Fireball : MonoBehaviour
         }
     }
 
+    bool PassesThrough(Transform other) =>
+        (owner != null && other.IsChildOf(owner)) || (ignore != null && other.IsChildOf(ignore));
+
     void Explode()
     {
+        Health struck = null;
+        float closest = 0.2f;
         if (explosionPrefab != null)
             Instantiate(explosionPrefab, transform.position, Quaternion.identity).transform.localScale *= explosionScale;
 
         foreach (Collider other in Physics.OverlapSphere(transform.position, explosionRadius))
         {
             Health health = other.GetComponent<Health>();
-            if (health != null && health.transform != owner && !Shield.Covers(other.bounds.center, transform.position, owner))
+            if (health != null && health.transform != owner && health.transform != ignore && !Shield.Covers(other.bounds.center, transform.position, owner))
             {
                 float closeness = 1f - Vector3.Distance(other.ClosestPoint(transform.position), transform.position) / explosionRadius;
                 Vector3 away = other.transform.position - transform.position;
@@ -102,12 +121,18 @@ public class Fireball : MonoBehaviour
                     if (partOfStream) health.TakeSmallHit(damage * closeness, push, owner);
                     else health.TakeHit(damage * closeness, push, owner);
                 }
+                if (closeness > closest && health.LastHitTime == Time.time)
+                {
+                    closest = closeness;
+                    struck = health;
+                }
             }
 
             if (other.attachedRigidbody != null)
                 other.attachedRigidbody.AddExplosionForce(explosionForce, transform.position, explosionRadius, 0.4f, ForceMode.VelocityChange);
         }
 
+        if (struck != null) Hit?.Invoke(struck, transform.position);
         Remove();
     }
 

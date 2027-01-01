@@ -6516,6 +6516,7 @@ GameObject:
   - component: {fileID: 3976625356865644420}
   - component: {fileID: 4474098164398638623}
   - component: {fileID: 547623087433618620}
+  - component: {fileID: 7864864435146632387}
   m_Layer: 0
   m_Name: Brawler
   m_TagString: Untagged
@@ -6853,6 +6854,20 @@ MonoBehaviour:
     volume: 0.55
     pitchVariation: 0
   messageColor: {r: 1, g: 0.36, b: 0.22, a: 1}
+--- !u!114 &7864864435146632387
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6743313588035896046}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ce37310ea1733210a8f298a02ebf8583, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BrawlerDrop
+  chance: 0.35
+  pickupPrefab: {fileID: 4665115415296299214, guid: 7512964313621a288a38e940001f6233, type: 3}
 --- !u!1 &7087172075397777956
 GameObject:
   m_ObjectHideFlags: 0
