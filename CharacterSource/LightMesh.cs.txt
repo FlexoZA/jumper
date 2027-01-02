@@ -1,0 +1,77 @@
+using System; using System.Collections.Generic; using System.Linq; using UnityEditor; using UnityEngine; using UnityEngine.Rendering;
+/// <summary>Makes a copy of a character mesh with fewer triangles. Every point that stays keeps its exact place, normal, uv and bones.
+/// It removes points where that changes the shape and the shading least, and is more careful where "care" is higher, such as the fingers.</summary>
+public static class LightMesh
+{
+    const double NormalSize = .02; // metres of shape error that one unit of wrong normal, or of other bones, counts for
+    class Q { public double[] a = new double[10]; public double[,] g = new double[3, 4]; public double w; } // squared error of place and normals, and their slopes
+    public static Mesh Make(Mesh src, int target, Func<int, float> care, double BoneSize)
+    {
+        var P = src.vertices; var N = src.normals; var uv = src.uv; var bw = src.boneWeights; int nv = P.Length;
+        // points in the same place in the same part belong together
+        var tri = new List<int[]>(); var part = new List<int>(); var partOf = new int[nv];
+        for (int s = 0; s < src.subMeshCount; s++) { var t = src.GetTriangles(s); for (int i = 0; i < t.Length; i += 3) { tri.Add(new[] { t[i], t[i + 1], t[i + 2] }); part.Add(s); partOf[t[i]] = partOf[t[i + 1]] = partOf[t[i + 2]] = s; } }
+        var locked = new bool[nv]; int seams = 0; foreach (var g in Enumerable.Range(0, nv).GroupBy(i => (P[i], partOf[i]))) if (g.Count() > 1) foreach (int i in g) { locked[i] = true; seams++; }
+        var at = new List<int>[nv]; for (int i = 0; i < nv; i++) at[i] = new List<int>(); for (int t = 0; t < tri.Count; t++) foreach (int i in tri[t]) at[i].Add(t);
+        var dead = new bool[tri.Count]; var gone = new bool[nv]; var ver = new int[nv]; var q = new Q[nv]; for (int i = 0; i < nv; i++) q[i] = new Q(); var c = new double[nv]; for (int i = 0; i < nv; i++) c[i] = care(i);
+        void Add(Q k, double w, double x, double y, double z, double d) { var a = k.a; a[0] += w * x * x; a[1] += w * x * y; a[2] += w * x * z; a[3] += w * x * d; a[4] += w * y * y; a[5] += w * y * z; a[6] += w * y * d; a[7] += w * z * z; a[8] += w * z * d; a[9] += w * d * d; }
+        Vector3 Cross(int a, int b, int d) => Vector3.Cross((P[b] - P[a]) * 1000, (P[d] - P[a]) * 1000); // in square mm
+        for (int t = 0; t < tri.Count; t++)
+        {
+            int i0 = tri[t][0], i1 = tri[t][1], i2 = tri[t][2]; var cr = Cross(i0, i1, i2); double area = cr.magnitude; if (area < 1e-9) continue; Vector3 n = cr / (float)area; double d = -Vector3.Dot(n, P[i0]);
+            Vector3 e1 = P[i1] - P[i0], e2 = P[i2] - P[i0]; double d11 = Vector3.Dot(e1, e1), d12 = Vector3.Dot(e1, e2), d22 = Vector3.Dot(e2, e2), det = d11 * d22 - d12 * d12;
+            foreach (int i in tri[t]) { Add(q[i], area, n.x, n.y, n.z, d); q[i].w += area; }
+            if (det <= 1e-22) continue;
+            for (int k = 0; k < 3; k++)
+            {
+                double n0 = N[i0][k] * NormalSize, a1 = N[i1][k] * NormalSize - n0, a2 = N[i2][k] * NormalSize - n0, u = (d22 * a1 - d12 * a2) / det, v = (d11 * a2 - d12 * a1) / det;
+                double gx = u * e1.x + v * e2.x, gy = u * e1.y + v * e2.y, gz = u * e1.z + v * e2.z, gd = n0 - gx * P[i0].x - gy * P[i0].y - gz * P[i0].z;
+                foreach (int i in tri[t]) { Add(q[i], area, gx, gy, gz, gd); q[i].g[k, 0] += area * gx; q[i].g[k, 1] += area * gy; q[i].g[k, 2] += area * gz; q[i].g[k, 3] += area * gd; }
+            }
+        }
+        // open edges stay where they are
+        var edges = new Dictionary<(int, int), int>(); foreach (var t in tri) for (int k = 0; k < 3; k++) { int a = t[k], b = t[(k + 1) % 3]; var e = a < b ? (a, b) : (b, a); edges.TryGetValue(e, out int m); edges[e] = m + 1; }
+        int open = 0; foreach (var e in edges) if (e.Value != 2) { locked[e.Key.Item1] = locked[e.Key.Item2] = true; open++; }
+        double Err(Q k, int v) { double x = P[v].x, y = P[v].y, z = P[v].z; var a = k.a; double r = a[0] * x * x + 2 * a[1] * x * y + 2 * a[2] * x * z + 2 * a[3] * x + a[4] * y * y + 2 * a[5] * y * z + 2 * a[6] * y + a[7] * z * z + 2 * a[8] * z + a[9];
+            for (int j = 0; j < 3; j++) { double s = N[v][j] * NormalSize; r += s * s * k.w - 2 * s * (k.g[j, 0] * x + k.g[j, 1] * y + k.g[j, 2] * z + k.g[j, 3]); } return Math.Max(r, 0); }
+        double Bones(int a, int b) { var A = bw[a]; var B = bw[b]; double W(BoneWeight m, int i) => (m.boneIndex0 == i ? m.weight0 : 0) + (m.boneIndex1 == i ? m.weight1 : 0) + (m.boneIndex2 == i ? m.weight2 : 0) + (m.boneIndex3 == i ? m.weight3 : 0);
+            double r = 0; foreach (int i in new[] { A.boneIndex0, A.boneIndex1, A.boneIndex2, A.boneIndex3, B.boneIndex0, B.boneIndex1, B.boneIndex2, B.boneIndex3 }.Distinct()) { double d = W(A, i) - W(B, i); r += d * d; } return r; }
+        double Cost(int u, int v) { double w = q[u].w + q[v].w; if (w <= 0) return 0; double b = BoneSize * BoneSize * Bones(u, v); return ((Err(q[u], v) + Err(q[v], v)) / w + b + 1e-5 * (P[u] - P[v]).sqrMagnitude) * c[u]; }
+        var heap = new SortedSet<(double, int, int, int, int)>(); var best = new (double, int, int, int, int)?[nv];
+        HashSet<int> Near(int u) { var r = new HashSet<int>(); foreach (int t in at[u]) if (!dead[t]) foreach (int i in tri[t]) if (i != u) r.Add(i); return r; }
+        bool Ok(int u, int v)
+        {
+            var nu = Near(u); nu.IntersectWith(Near(v)); if (nu.Count != 2) return false;
+            foreach (int t in at[u]) { if (dead[t]) continue; var k = tri[t]; if (k[0] == v || k[1] == v || k[2] == v) continue; var old = Cross(k[0], k[1], k[2]); int a = k[0] == u ? v : k[0], b = k[1] == u ? v : k[1], d = k[2] == u ? v : k[2]; var nw = Cross(a, b, d);
+                float lo = old.magnitude, ln = nw.magnitude; if (ln < 1e-6f) return false; if (lo > 1e-6f && Vector3.Dot(old, nw) < .35f * lo * ln) return false; float side = Vector3.Dot(nw, N[a] + N[b] + N[d]); if (side < .3f * ln && Vector3.Dot(old, N[k[0]] + N[k[1]] + N[k[2]]) > .3f * lo) return false;
+                float longest = Mathf.Max((P[a] - P[b]).sqrMagnitude, (P[b] - P[d]).sqrMagnitude, (P[a] - P[d]).sqrMagnitude) * 1e6f; if (ln < .06f * longest && ln / longest < lo / Mathf.Max(1e-9f, Mathf.Max((P[k[0]] - P[k[1]]).sqrMagnitude, (P[k[1]] - P[k[2]]).sqrMagnitude, (P[k[0]] - P[k[2]]).sqrMagnitude) * 1e6f)) return false; }
+            return true;
+        }
+        void Push(int u) { if (best[u] is { } o) heap.Remove(o); best[u] = null; if (gone[u] || locked[u]) return; double m = double.MaxValue; int to = -1; foreach (int v in Near(u)) { double k = Cost(u, v); if (k < m && Ok(u, v)) { m = k; to = v; } } if (to < 0) return; var e = (m, u, to, 0, 0); best[u] = e; heap.Add(e); }
+        for (int i = 0; i < nv; i++) Push(i); int left = tri.Count; double last = 0;
+        while (left > target && heap.Count > 0)
+        {
+            var (m, u, v, _, _) = heap.Min; heap.Remove(heap.Min); best[u] = null; if (!Ok(u, v)) { Push(u); continue; } last = Math.Max(last, m);
+            var near = Near(u); foreach (int t in at[u]) { if (dead[t]) continue; var k = tri[t]; if (k[0] == v || k[1] == v || k[2] == v) { dead[t] = true; left--; continue; } for (int j = 0; j < 3; j++) if (k[j] == u) k[j] = v; at[v].Add(t); }
+            at[v].RemoveAll(t => dead[t]); gone[u] = true; for (int j = 0; j < 10; j++) q[v].a[j] += q[u].a[j]; for (int j = 0; j < 3; j++) for (int l = 0; l < 4; l++) q[v].g[j, l] += q[u].g[j, l]; q[v].w += q[u].w;
+            foreach (int i in near) Push(i);
+        }
+        var map = new Dictionary<int, int>(); var keep = new List<int>(); var outT = new List<int>[src.subMeshCount]; for (int s = 0; s < outT.Length; s++) outT[s] = new();
+        for (int t = 0; t < tri.Count; t++) if (!dead[t]) foreach (int i in tri[t]) { if (!map.TryGetValue(i, out int k)) { map[i] = k = keep.Count; keep.Add(i); } outT[part[t]].Add(k); }
+        var r2 = new Mesh { name = src.name, indexFormat = keep.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 }; r2.vertices = keep.Select(i => P[i]).ToArray(); r2.normals = keep.Select(i => N[i]).ToArray(); if (uv.Length == nv) r2.uv = keep.Select(i => uv[i]).ToArray(); r2.boneWeights = keep.Select(i => bw[i]).ToArray(); r2.bindposes = src.bindposes; r2.subMeshCount = outT.Length; for (int s = 0; s < outT.Length; s++) r2.SetTriangles(outT[s], s); r2.bounds = src.bounds; MeshUtility.Optimize(r2);
+        Debug.Log($"GAME_DONE {src.name}: {tri.Count} -> {left} triangles, {nv} -> {keep.Count} points, parts {string.Join("/", outT.Select(t => t.Count / 3))} (were {string.Join("/", Enumerable.Range(0, src.subMeshCount).Select(s => src.GetIndexCount(s) / 3))}), locked seams {seams} open edges {open}, last error {Math.Sqrt(last) * 1000:F2} mm, colors {src.colors.Length} tangents {src.tangents.Length} uv2 {src.uv2.Length}"); return r2;
+    }
+    public static readonly (string n, string mesh, string prefab)[] All = { ("Brawler", "Assets/ThirdPerson/Brawler/Brawler.mesh", "Assets/ThirdPerson/Brawler/Brawler.prefab"), ("Player", "Assets/ThirdPerson/AnimeCharacter/AnimeCharacter.mesh", "Assets/ThirdPerson/AnimeCharacter/AnimeCharacter.prefab"), ("Rival", "Assets/ThirdPerson/Rival/Rival.mesh", "Assets/ThirdPerson/Rival/Rival.prefab") };
+    /// <summary>Replaces the heavy meshes in the game, in the same files, so everything that uses them keeps working. Run it again after a character is made anew.</summary>
+    public static void Run()
+    {
+        foreach (var (n, p, pre) in All)
+        {
+            var w = System.Diagnostics.Stopwatch.StartNew(); var src = AssetDatabase.LoadAssetAtPath<Mesh>(p); long now = 0; for (int i = 0; i < src.subMeshCount; i++) now += src.GetIndexCount(i) / 3; if (now <= 33000) { Debug.Log($"GAME_DONE {n} is light already"); continue; } var k = AssetDatabase.LoadAssetAtPath<GameObject>(pre).GetComponentInChildren<SkinnedMeshRenderer>(true); var names = k.bones.Select(b => b.name).ToArray(); var bw = src.boneWeights; var P = src.vertices; var mats = k.sharedMaterials.Select(m => m.name);
+            bool Hand(int b) => new[] { "Hand", "Finger", "Thumb", "Index", "Middle", "Ring", "Pinky", "Little", "Palm" }.Any(x => names[b].Contains(x)); bool Head(int b) => names[b].Contains("Head"); float On(BoneWeight x, Func<int, bool> f) => (f(x.boneIndex0) ? x.weight0 : 0) + (f(x.boneIndex1) ? x.weight1 : 0) + (f(x.boneIndex2) ? x.weight2 : 0) + (f(x.boneIndex3) ? x.weight3 : 0);
+            Debug.Log($"GAME_DONE {n} bones {string.Join(",", names)} materials {string.Join(",", mats)} size {src.bounds}");
+            var o = Make(src, 33000, i => 1 + (n == "Brawler" ? 1 : 7) * On(bw[i], Hand) + 1 * On(bw[i], Head) + (n != "Brawler" && Mathf.Abs(P[i].x) < .035f && P[i].z > 0 && P[i].y > .85f && P[i].y < 1.5f ? 7 : 0), n == "Brawler" ? .02 : .008); EditorUtility.CopySerialized(o, src); EditorUtility.SetDirty(src); Debug.Log($"GAME_DONE {n} took {w.Elapsed.TotalSeconds:F0} s");
+        }
+        AssetDatabase.SaveAssets();
+    }
+}
