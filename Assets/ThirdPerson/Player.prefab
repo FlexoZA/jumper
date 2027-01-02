@@ -51967,6 +51967,7 @@ GameObject:
   - component: {fileID: 8249030737921304883}
   - component: {fileID: 1843368400089911687}
   - component: {fileID: 7716847931635490616}
+  - component: {fileID: 471231614683767669}
   m_Layer: 0
   m_Name: Player
   m_TagString: Player
@@ -52218,6 +52219,7 @@ MonoBehaviour:
     - {fileID: 8300000, guid: f47c765e02bfa09bc9b3a7b13dc8883a, type: 3}
     volume: 0.45
     pitchVariation: 0.05
+  canBeCastBack: 1
 --- !u!114 &1572448471255720211
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -52744,6 +52746,7 @@ MonoBehaviour:
   apart: 4
   opponentPrefab: {fileID: 6134873420533699781, guid: a3b2c45d41a6b02c7bf7794c27cea429, type: 3}
   brawlerPrefab: {fileID: 6743313588035896046, guid: 6af09b3b761508b16ba5c4929d3dd6d8, type: 3}
+  pyroPrefab: {fileID: 6743313588035896046, guid: 096f66ed601067a25a26de61d89fc74c, type: 3}
   player: {fileID: 8249030737921304883}
   box: {fileID: 8198369708695824217}
   roundText: {fileID: 7274234485178858075}
@@ -52778,6 +52781,40 @@ MonoBehaviour:
     volume: 0.55
     pitchVariation: 0
   messageColor: {r: 0.45, g: 1, b: 0.75, a: 1}
+--- !u!114 &471231614683767669
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7447076953947217436}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f159599c2b86283189a014d0c3f56933, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PyroTrial
+  callAction:
+    m_Name: Call Pyro
+    m_Type: 1
+    m_ExpectedControlType: 
+    m_Id: a07a1af0-ae9f-45f8-9d2d-8b414d5f685b
+    m_Processors: 
+    m_Interactions: 
+    m_SingletonActionBindings:
+    - m_Name: 
+      m_Id: d89bff43-2c10-477a-9d2e-f2b636abc51e
+      m_Path: <Keyboard>/p
+      m_Interactions: 
+      m_Processors: 
+      m_Groups: 
+      m_Action: Call Pyro
+      m_Flags: 0
+    m_Flags: 0
+    m_Priority: 0
+  pyroPrefab: {fileID: 6743313588035896046, guid: 096f66ed601067a25a26de61d89fc74c, type: 3}
+  rounds: {fileID: 1843368400089911687}
+  player: {fileID: 8249030737921304883}
+  messageColor: {r: 1, g: 0.5, b: 0.15, a: 1}
 --- !u!1 &7473595848994835357
 GameObject:
   m_ObjectHideFlags: 0

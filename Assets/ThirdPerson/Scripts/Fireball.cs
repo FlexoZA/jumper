@@ -42,6 +42,11 @@ public class Fireball : MonoBehaviour
     /// <summary>It hurt somebody: who was closest to it, and where it exploded.</summary>
     public Action<Health, Vector3> Hit;
 
+    /// <summary>On for the charged one.</summary>
+    [HideInInspector] public bool charged;
+    /// <summary>On when somebody casts back what hit him. That cannot be cast back again.</summary>
+    [HideInInspector] public bool isEcho;
+
     /// <summary>All fireballs that are flying right now. The rival uses this to dodge.</summary>
     public static readonly List<Fireball> InFlight = new List<Fireball>();
 
@@ -103,6 +108,7 @@ public class Fireball : MonoBehaviour
     void Explode()
     {
         Health struck = null;
+        Ability ability = isEcho ? null : new Ability { kind = partOfStream ? AbilityKind.Barrage : charged ? AbilityKind.Charged : AbilityKind.Shot, ball = this };
         float closest = 0.2f;
         if (explosionPrefab != null)
             Instantiate(explosionPrefab, transform.position, Quaternion.identity).transform.localScale *= explosionScale;
@@ -118,8 +124,8 @@ public class Fireball : MonoBehaviour
                 Vector3 push = (away.normalized * knockback + Vector3.up * lift) * closeness;
                 if (closeness > 0.2f)
                 {
-                    if (partOfStream) health.TakeSmallHit(damage * closeness, push, owner);
-                    else health.TakeHit(damage * closeness, push, owner);
+                    if (partOfStream) health.TakeSmallHit(damage * closeness, push, owner, ability);
+                    else health.TakeHit(damage * closeness, push, owner, ability);
                 }
                 if (closeness > closest && health.LastHitTime == Time.time)
                 {

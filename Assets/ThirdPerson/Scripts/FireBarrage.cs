@@ -130,7 +130,8 @@ public class FireBarrage : MonoBehaviour
         for (int i = 0; i < beams.Length; i++)
         {
             Vector3 from = transform.position + Vector3.up * 1.2f + transform.right * (i == 0 ? -0.2f : 0.2f);
-            Vector3 end = shooter.Zap(from, beamRange, hurtNow ? beamDamage * hurtEvery : 0f, 0.4f, true);
+            Vector3 end = shooter.Zap(from, beamRange, hurtNow ? beamDamage * hurtEvery : 0f, 0.4f, true,
+                hurtNow ? new Ability { kind = AbilityKind.Barrage, beams = beams, damage = beamDamage } : null);
             beams[i].Show(i == 0 ? leftHand.position : rightHand.position, end);
         }
     }

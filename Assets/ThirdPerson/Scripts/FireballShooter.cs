@@ -114,31 +114,35 @@ public class FireballShooter : MonoBehaviour
 
     void StrikeBolt()
     {
-        Vector3 end = Zap(transform.position + Vector3.up * 1.25f, boltRange, boltDamage, boltKnockback, false, out Health struck);
+        Vector3 chest = transform.position + Vector3.up * 1.25f;
+        Vector3 end = ZapAlong(transform, chest, AimPoint() - chest, boltRange, boltDamage, boltKnockback, false, BoltAbility, out Health struck);
         Instantiate(boltPrefab).Strike(hand.position, end); // the bolt makes its own sound
         if (chain != null && struck != null) chain.Jump(struck, end);
     }
 
     /// <summary>Lightning from that point to the crosshair. Hurts the first thing in the way and returns where it ends.</summary>
-    public Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small) =>
-        Zap(from, range, damage, knockback, small, out _);
+    public Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small, Ability ability) =>
+        ZapAlong(transform, from, AimPoint() - from, range, damage, knockback, small, ability, out _);
 
-    /// <summary>"struck" is the character that was hurt, if there was one.</summary>
-    Vector3 Zap(Vector3 from, float range, float damage, float knockback, bool small, out Health struck)
+    /// <summary>What the normal attack of the lightning hero is, for whoever is hit by it.</summary>
+    public Ability BoltAbility => new Ability { kind = AbilityKind.Shot, bolt = boltPrefab, damage = boltDamage, knockback = boltKnockback };
+
+    /// <summary>Lightning from that point in that direction, by anybody. "struck" is the character that was hurt, if there was one.</summary>
+    public static Vector3 ZapAlong(Transform shooter, Vector3 from, Vector3 direction, float range, float damage, float knockback, bool small, Ability ability, out Health struck)
     {
         struck = null;
-        Vector3 direction = (AimPoint() - from).normalized;
+        direction = direction.normalized;
         RaycastHit nearest = default;
         float distance = range;
         int count = Physics.SphereCastNonAlloc(from, 0.12f, direction, hits, range, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         for (int i = 0; i < count; i++)
         {
-            if (hits[i].transform.IsChildOf(transform) || hits[i].distance <= 0f || hits[i].distance >= distance) continue;
+            if (hits[i].transform.IsChildOf(shooter) || hits[i].distance <= 0f || hits[i].distance >= distance) continue;
             distance = hits[i].distance;
             nearest = hits[i];
         }
 
-        if (Shield.Stops(from, direction, distance, transform, out Shield shield, out Vector3 point))
+        if (Shield.Stops(from, direction, distance, shooter, out Shield shield, out Vector3 point))
         {
             if (damage > 0f) shield.Absorb(damage, point);
             return point;
@@ -150,8 +154,8 @@ public class FireballShooter : MonoBehaviour
         Health health = nearest.collider.GetComponent<Health>();
         if (health != null)
         {
-            if (small) health.TakeSmallHit(damage, push, transform);
-            else health.TakeHit(damage, push + Vector3.up * 2.5f, transform);
+            if (small) health.TakeSmallHit(damage, push, shooter, ability);
+            else health.TakeHit(damage, push + Vector3.up * 2.5f, shooter, ability);
             if (health.LastHitTime == Time.time) struck = health;
         }
         if (nearest.rigidbody != null) nearest.rigidbody.AddForceAtPosition(direction * knockback * 0.6f, nearest.point, ForceMode.VelocityChange);

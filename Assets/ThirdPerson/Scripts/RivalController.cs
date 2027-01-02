@@ -498,7 +498,8 @@ public class RivalController : ThirdPersonController
                 beams[i].Show(i == 0 ? leftHand.position : hand.position, end);
             }
             if (hurtNow && hurt > 0f)
-                target.TakeSmallHit(hurt, new Vector3(beamDirection.x, 0f, beamDirection.z).normalized * 0.5f, transform);
+                target.TakeSmallHit(hurt, new Vector3(beamDirection.x, 0f, beamDirection.z).normalized * 0.5f, transform,
+                    new Ability { kind = AbilityKind.Barrage, beams = beams, damage = beamDamage });
 
             yield return null;
             if (Interrupted(started)) yield break;
@@ -578,7 +579,8 @@ public class RivalController : ThirdPersonController
             end = hit.point;
             Health hurt = hit.transform.GetComponent<Health>();
             if (hurt != null)
-                hurt.TakeHit(damage, new Vector3(direction.x, 0f, direction.z).normalized * knockback + Vector3.up * 2.5f, transform);
+                hurt.TakeHit(damage, new Vector3(direction.x, 0f, direction.z).normalized * knockback + Vector3.up * 2.5f, transform,
+                    new Ability { kind = AbilityKind.Shot, bolt = boltPrefab, damage = damage, knockback = knockback });
         }
 
         LightningBolt bolt = Instantiate(boltPrefab);

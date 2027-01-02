@@ -65,7 +65,9 @@ public class BrawlerAttack : MonoBehaviour
     public Step Current { get; private set; }
     /// <summary>How fast his punches are: how soon the next one comes and how long he draws back. EnemyRank raises it.</summary>
     public float AttackSpeed { get; set; } = 1f;
-    public bool IsBusy => Current != Step.None;
+    public bool IsBusy => Current != Step.None || Occupied;
+    /// <summary>He is doing something else, so he does not move or attack. PyroCastBack uses it.</summary>
+    public bool Occupied { get; set; }
     /// <summary>Whether there is somebody to fight who is not knocked out.</summary>
     public bool HasTarget => target != null && !target.IsDown;
 
@@ -113,7 +115,7 @@ public class BrawlerAttack : MonoBehaviour
     public void Stop()
     {
         StopAllCoroutines();
-        if (!IsBusy) return;
+        if (Current == Step.None) return;
         controller.ForcedVelocity = null;
         if (Current == Step.Punch || Current == Step.LeftPunch) RestFromPunch();
         else RestFromLeap();

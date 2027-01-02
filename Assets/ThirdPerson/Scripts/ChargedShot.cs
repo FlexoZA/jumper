@@ -152,6 +152,7 @@ public class ChargedShot : MonoBehaviour
     void Throw()
     {
         Fireball ball = shooter.Throw(fireballPrefab, heldBall, 0f);
+        ball.charged = true;
         ball.damage = Mathf.Lerp(damage.x, damage.y, Charge);
         ball.explosionRadius = Mathf.Lerp(explosionRadius.x, explosionRadius.y, Charge);
         ball.knockback = Mathf.Lerp(knockback.x, knockback.y, Charge);

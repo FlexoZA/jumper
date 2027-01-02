@@ -62,6 +62,9 @@ public class GroundPound : MonoBehaviour
     static readonly RaycastHit[] hits = new RaycastHit[24];
 
     PoundMarker marker;
+    /// <summary>Off when somebody casts a ground pound back. That cannot be cast back again.</summary>
+    [Tooltip("Off for somebody who only does this to cast a ground pound back.")]
+    public bool canBeCastBack = true;
     Vector3 wanted;
     float readyTime = -1f, topHeight;
     bool dropNow;
@@ -263,7 +266,8 @@ public class GroundPound : MonoBehaviour
             Health health = other.GetComponent<Health>();
             if (health != null)
                 health.TakeHit(Mathf.Lerp(edgeDamage, damage, closeness),
-                    (away.normalized * knockback + Vector3.up * 6f) * Mathf.Lerp(0.5f, 1f, closeness), transform);
+                    (away.normalized * knockback + Vector3.up * 6f) * Mathf.Lerp(0.5f, 1f, closeness), transform,
+                    canBeCastBack ? new Ability { kind = AbilityKind.Pound, pound = this } : null);
 
             if (other.attachedRigidbody != null)
                 other.attachedRigidbody.AddExplosionForce(knockback, middle, radius, 0.6f, ForceMode.VelocityChange);

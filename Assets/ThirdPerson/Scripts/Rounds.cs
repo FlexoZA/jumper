@@ -7,7 +7,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// The game in rounds, each with more enemies than the one before. Everybody has to be knocked out a few times
-/// before he stays down, and when nobody is left the next round starts. After the last round it begins again.
+/// before he stays down. When nobody is left, one Pyro comes in alone as the last opponent of the round, and the next
+/// round starts after he is beaten. After the last round it begins again.
 /// The rival and the brawler that stand in the scene show where the first ones appear. The others come up around the player.
 /// </summary>
 [DefaultExecutionOrder(-200)] // before the enemies wake up
@@ -31,6 +32,8 @@ public class Rounds : MonoBehaviour
     };
     [Tooltip("How often the player has to knock out every enemy before he stays down.")]
     public int killsPerEnemy = 3;
+    [Tooltip("Seconds between the last kill of the other enemies and Pyro, who ends every round.")]
+    public float pauseBeforePyro = 3f;
     [Tooltip("Seconds between the last kill of a round and the next round.")]
     public float pause = 3.5f;
     [Tooltip("Seconds after the last round before the first one starts again.")]
@@ -46,16 +49,21 @@ public class Rounds : MonoBehaviour
     [Header("References")]
     public GameObject opponentPrefab;
     public GameObject brawlerPrefab;
+    public GameObject pyroPrefab;
     public PlayerLevel player;
     public GameObject box;
     public Text roundText, killsText;
     public Color messageColor = new Color(1f, 0.96f, 0.8f);
+    public Color pyroColor = new Color(1f, 0.5f, 0.15f);
 
     /// <summary>Turn this off before the scene loads to play without rounds, with everybody who stands in the scene.</summary>
     public static bool Enabled { get; set; } = true;
 
     /// <summary>Which round it is. The first one is 1.</summary>
     public int Number { get; private set; }
+    /// <summary>The other enemies of this round are beaten, and now it is Pyro's turn.</summary>
+    public bool PyrosTurn { get; private set; }
+    /// <summary>Kills since the round began, or since Pyro came in.</summary>
     public int Kills { get; private set; }
     public int KillsNeeded { get; private set; }
     public bool Won { get; private set; }
@@ -68,6 +76,7 @@ public class Rounds : MonoBehaviour
 
     void Awake()
     {
+        home = transform.position;
         if (!Enabled)
         {
             if (box != null) box.SetActive(false);
@@ -75,7 +84,6 @@ public class Rounds : MonoBehaviour
             return;
         }
         WalkableArea.Ensure();
-        home = transform.position;
         foreach (RivalController opponent in FindObjectsByType<RivalController>(FindObjectsInactive.Exclude))
         {
             if (opponentPlace == null && rounds[0].opponents > 0)
@@ -117,6 +125,9 @@ public class Rounds : MonoBehaviour
             {
                 yield return StartRound(i);
                 while (Kills < KillsNeeded) yield return null;
+                yield return new WaitForSeconds(pauseBeforePyro);
+                StartPyro();
+                while (Kills < KillsNeeded) yield return null;
                 yield return new WaitForSeconds(pause);
             }
 
@@ -131,6 +142,7 @@ public class Rounds : MonoBehaviour
     {
         Round round = rounds[index];
         Number = index + 1;
+        PyrosTurn = false;
         Kills = 0;
         KillsNeeded = round.Enemies * killsPerEnemy;
         left.Clear();
@@ -155,6 +167,19 @@ public class Rounds : MonoBehaviour
             if (i > 0) yield return new WaitForSeconds(0.45f); // one after the other
             Spawn(brawlerPrefab, i == 0 ? "Brawler" : "Brawler " + (i + 1), i == 0 ? brawlerPlace : null, 1.29f);
         }
+    }
+
+    /// <summary>The last opponent of every round. He comes alone.</summary>
+    void StartPyro()
+    {
+        PyrosTurn = true;
+        Kills = 0;
+        KillsNeeded = killsPerEnemy;
+        left.Clear();
+        taken.Clear();
+        Show();
+        player.ShowMessage("PYRO", "Hit him twice in a row with the same ability and he casts it back", pyroColor);
+        Spawn(pyroPrefab, "Pyro", null, 1.29f);
     }
 
     static string Names(Round round)
@@ -212,11 +237,18 @@ public class Rounds : MonoBehaviour
 
     void Show()
     {
-        roundText.text = Number == rounds.Length ? "LAST ROUND" : "ROUND " + Number;
+        roundText.text = PyrosTurn ? "PYRO" : Number == rounds.Length ? "LAST ROUND" : "ROUND " + Number;
         killsText.text = Kills + " / " + KillsNeeded;
     }
 
     // ---------------------------------------------------------------- finding a place
+
+    /// <summary>A free spot around the player for one more enemy.</summary>
+    public Pose PlaceNearPlayer(float roomBehind)
+    {
+        WalkableArea.Ensure();
+        return FindPlace(null, roomBehind);
+    }
 
     /// <summary>His own place in the scene when it is free, otherwise somewhere around the player, if possible where he can see it.</summary>
     Pose FindPlace(Pose? favourite, float roomBehind)

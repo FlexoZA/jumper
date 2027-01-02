@@ -72,11 +72,14 @@ public class BrawlerController : ThirdPersonController
         nextHopTime = Time.time + Random.Range(shortestHopWait, longestHopWait);
     }
 
+    /// <summary>Somebody he looks at instead of the player, for as long as it is filled in.</summary>
+    public Transform Watch { get; set; }
+
     protected override float AimYaw
     {
         get
         {
-            Vector3 to = ToTarget();
+            Vector3 to = Watch != null ? Watch.position - transform.position : ToTarget();
             return to == Vector3.zero ? transform.eulerAngles.y : Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
         }
     }

@@ -101,7 +101,7 @@ public class ChainAttack : MonoBehaviour
         else
         {
             way.y = 0f;
-            next.TakeHit(damage, way.normalized * shooter.boltKnockback * damageShare + Vector3.up * 1.5f, transform);
+            next.TakeHit(damage, way.normalized * shooter.boltKnockback * damageShare + Vector3.up * 1.5f, transform, shooter.BoltAbility);
         }
         Instantiate(shooter.boltPrefab).Strike(from, end);
     }

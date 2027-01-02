@@ -51,6 +51,9 @@ public class Health : MonoBehaviour
     /// <summary>Somebody was knocked out: who it was, and who did it.</summary>
     public static event Action<Health, Transform> Killed;
 
+    /// <summary>He was hurt by an ability and is still standing: which one it was, and who did it.</summary>
+    public event Action<Ability, Transform> Struck;
+
     const float fallCredit = 4f; // falling off the world this soon after a hit counts as a kill, in seconds
     Transform lastAttacker;
 
@@ -72,15 +75,15 @@ public class Health : MonoBehaviour
     }
 
     /// <summary>"attacker" is who gets the kill when this knocks him out.</summary>
-    public void TakeHit(float damage, Vector3 push, Transform attacker = null)
+    public void TakeHit(float damage, Vector3 push, Transform attacker = null, Ability ability = null)
     {
         if (IsDown || Protected || Time.time < safeUntil) return;
         hitSound.Play(soundSource);
-        Hurt(damage, push, attacker);
+        Hurt(damage, push, attacker, ability);
     }
 
     /// <summary>One of many light hits quickly after each other, from a barrage or a beam. Not every one makes a sound.</summary>
-    public void TakeSmallHit(float damage, Vector3 push, Transform attacker = null)
+    public void TakeSmallHit(float damage, Vector3 push, Transform attacker = null, Ability ability = null)
     {
         if (IsDown || Protected || Time.time < safeUntil) return;
         if (Time.time >= nextSmallSound)
@@ -88,17 +91,21 @@ public class Health : MonoBehaviour
             nextSmallSound = Time.time + 0.35f;
             hitSound.Play(soundSource, 0.7f);
         }
-        Hurt(damage, push, attacker);
+        Hurt(damage, push, attacker, ability);
     }
 
-    void Hurt(float damage, Vector3 push, Transform attacker)
+    void Hurt(float damage, Vector3 push, Transform attacker, Ability ability)
     {
         Current = Mathf.Max(0f, Current - damage);
         LastHitTime = Time.time;
         lastAttacker = attacker;
         controller.Push(push * pushedBy);
         ShowHealth();
-        if (Current > 0f) return;
+        if (Current > 0f)
+        {
+            if (ability != null) Struck?.Invoke(ability, attacker);
+            return;
+        }
         StartCoroutine(KnockedOut());
         Killed?.Invoke(this, attacker);
     }

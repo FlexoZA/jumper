@@ -1,0 +1,115 @@
+using System; using System.Collections; using System.Collections.Generic; using System.IO; using System.Linq; using NUnit.Framework; using UnityEngine; using UnityEngine.AI; using UnityEngine.InputSystem; using UnityEngine.InputSystem.LowLevel; using UnityEngine.SceneManagement; using UnityEngine.TestTools;
+// Plays against Pyro with a pretended keyboard and gamepad, without sound. Copied into Assets/PlayTests of a copy of the project to run, like CityTests. Names that end in City play in the city.
+public class PyroTests
+{
+    Keyboard kb; Gamepad pad; Transform p, cam; ThirdPersonController pc; Health ph; MonoBehaviour look; GameObject rival, brawler, pyro; Health h; PyroCastBack back; BrawlerAttack attack; BrawlerController c; bool follow, stop;
+    [UnitySetUp] public IEnumerator Up()
+    {
+        UnityEditor.ShaderUtil.allowAsyncCompilation = false; UnityEditor.EditorUtility.audioMasterMute = true; Application.runInBackground = true;
+        var s = InputSystem.settings; s.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus; s.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        var n = TestContext.CurrentContext.Test.Name; HeroSelect.Picked = n.Contains("Lightning") ? HeroKind.Lightning : HeroKind.Fire; Rounds.Enabled = n.Contains("Rounds");
+        yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(n.EndsWith("City") ? "Assets/City/City.unity" : "Assets/ThirdPerson/ThirdPerson.unity", new LoadSceneParameters(LoadSceneMode.Single));
+        kb = InputSystem.AddDevice<Keyboard>(); pad = InputSystem.AddDevice<Gamepad>(); kb.MakeCurrent(); p = GameObject.FindWithTag("Player").transform; pc = p.GetComponent<ThirdPersonController>(); ph = p.GetComponent<Health>(); cam = Camera.main.transform; look = cam.GetComponent<ThirdPersonCamera>(); rival = GameObject.Find("Rival"); brawler = GameObject.Find("Brawler");
+        Time.captureDeltaTime = 1 / 60f; if (Rounds.Enabled) yield break; rival.SetActive(false); brawler.SetActive(false); yield return null;
+    }
+    [UnityTearDown] public IEnumerator Down() { Time.captureDeltaTime = 0; InputSystem.RemoveDevice(kb); InputSystem.RemoveDevice(pad); yield return null; }
+    void Keys(params Key[] k) => InputSystem.QueueStateEvent(kb, new KeyboardState(k));
+    static void Set(object o, string f, object v) { for (var t = o.GetType(); t != null; t = t.BaseType) { var x = t.GetField(f, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly); if (x != null) { x.SetValue(o, v); return; } } throw new Exception(f); }
+    void Heal(Health who) { typeof(Health).GetProperty("Current").SetValue(who, who.maxHealth); }
+    IEnumerator For(float s, Action each = null) { bool was = back && back.IsCasting; for (float t = 0; t < s && (was || !stop || !back.IsCasting); t += Time.deltaTime) { Aim(); each?.Invoke(); yield return null; } }
+    void Aim() { if (!follow) return; var to = (pyro.transform.position - p.position).normalized; to.y = 0; cam.position = p.position - to * 3.6f + Vector3.up * 2.1f + Vector3.Cross(Vector3.up, to) * .7f; cam.LookAt(pyro.transform.position + Vector3.up * 1.2f); }
+    void Shot(string n, Vector3? from = null, Vector3? at = null) { var cm = Camera.main; var a = cam.position; var q = cam.rotation; if (from != null) { cam.position = from.Value; cam.LookAt(at.Value); } var cvs = p.GetComponentsInChildren<Canvas>(); if (from == null) foreach (var cv in cvs) { cv.renderMode = RenderMode.ScreenSpaceCamera; cv.worldCamera = cm; cv.planeDistance = .5f; } var rt = new RenderTexture(1280, 720, 24) { antiAliasing = 4 }; cm.targetTexture = rt; Canvas.ForceUpdateCanvases(); cm.Render(); cm.Render(); foreach (var cv in cvs) cv.renderMode = RenderMode.ScreenSpaceOverlay; RenderTexture.active = rt; var t = new Texture2D(1280, 720, TextureFormat.RGB24, false); t.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0); t.Apply(); cm.targetTexture = null; RenderTexture.active = null; File.WriteAllBytes(Application.dataPath + "/../" + n + ".jpg", t.EncodeToJPG(90)); cam.SetPositionAndRotation(a, q); }
+    // Pyro stands that far in front of the player and only does what he has to
+    IEnumerator Place(float metres, bool wander = false)
+    {
+        if (pyro != null) UnityEngine.Object.Destroy(pyro); var prefab = p.GetComponent<PyroTrial>().pyroPrefab; pyro = UnityEngine.Object.Instantiate(prefab, p.position + p.forward * metres + Vector3.up * .05f, Quaternion.LookRotation(-p.forward)); Take(); pyro.GetComponent<BrawlerCrawlOut>().enabled = false; c.wander = wander; follow = true; look.enabled = false; Heal(ph); yield return For(.4f);
+    }
+    void Take() { h = pyro.GetComponent<Health>(); back = pyro.GetComponent<PyroCastBack>(); attack = pyro.GetComponent<BrawlerAttack>(); c = pyro.GetComponent<BrawlerController>(); }
+    IEnumerator Use(AbilityKind k)
+    {
+        switch (k)
+        {
+            case AbilityKind.Shot: InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.West)); yield return For(.05f); InputSystem.QueueStateEvent(pad, new GamepadState()); yield return For(.9f); break;
+            case AbilityKind.Charged: Set(p.GetComponent<ChargedShot>(), "readyTime", -1f); InputSystem.QueueStateEvent(pad, new GamepadState { rightTrigger = 1 }); yield return For(.5f); InputSystem.QueueStateEvent(pad, new GamepadState()); yield return For(.9f); break;
+            case AbilityKind.Pound: Set(p.GetComponent<GroundPound>(), "readyTime", -1f); Keys(Key.Q); yield return For(.05f); Keys(); yield return For(.6f); Keys(Key.Q); yield return For(.05f); Keys(); yield return For(.8f); break;
+            case AbilityKind.Barrage: Set(p.GetComponent<FireBarrage>(), "readyTime", -1f); Keys(Key.E); yield return For(.05f); Keys(); break;
+        }
+    }
+    IEnumerator EveryAbility(string hero)
+    {
+        var failed = new List<string>(); var start = p.position; var turned = p.rotation;
+        foreach (AbilityKind k in new[] { AbilityKind.Shot, AbilityKind.Charged, AbilityKind.Pound, AbilityKind.Barrage })
+        {
+            pc.Teleport(start, turned); yield return Place(k == AbilityKind.Pound ? 6 : 8); h.maxHealth = 1000; Heal(h); yield return Use(k);
+            if (k != AbilityKind.Barrage) { if (back.HitCount != 1 || back.Remembered != k) failed.Add($"{k}: after one hit {back.HitCount} {back.Remembered}"); Shot($"{hero}_{k}_1glow", pyro.transform.position + pyro.transform.forward * 3.2f + Vector3.up * 1.6f + pyro.transform.right * 1.6f, pyro.transform.position + Vector3.up * 1.1f); if (k == AbilityKind.Pound) pc.Teleport(start, turned); yield return For(.3f); Heal(ph); stop = true; yield return Use(k); stop = false; }
+            float t = 0; while (!back.IsCasting && back.CastCount == 0 && t < 3) { Aim(); t += Time.deltaTime; yield return null; }
+            float before = ph.maxHealth, most = 0, first = -1, took = 0; var last = back.Current; bool a = false, b = false, d = false;
+            for (t = 0; t < 5 && (back.IsCasting || t < 2.5f); t += Time.deltaTime)
+            {
+                Aim(); if (ph.Current < before && first < 0) first = t; most = Mathf.Max(most, before - ph.Current); if (back.IsCasting) took = t; var px = pyro.transform;
+                if (!a && back.Current == PyroCastBack.Step.Catch && back.caughtBall.particleCount > 12) { a = true; for (int i = 0; i < 24 && back.Current == PyroCastBack.Step.Catch; i++) { Aim(); yield return null; } Shot($"{hero}_{k}_2catch", px.position + px.forward * 3.4f + Vector3.up * 1.5f + px.right * 1.8f, px.position + Vector3.up * 1.1f); }
+                if (!b && (back.Current == PyroCastBack.Step.Throw || back.Current == PyroCastBack.Step.Stream) && (Fireball.InFlight.Any(f => f.isEcho) || UnityEngine.Object.FindAnyObjectByType<LightningBolt>() || back.Current == PyroCastBack.Step.Stream && UnityEngine.Object.FindObjectsByType<LightningBeam>(FindObjectsInactive.Exclude).Any(q => q.glow.enabled))) { b = true; if (k != AbilityKind.Barrage || hero == "light") { } for (int i = 0; i < (k == AbilityKind.Barrage ? 20 : 4); i++) { Aim(); yield return null; } Shot($"{hero}_{k}_3cast"); Shot($"{hero}_{k}_4side", (px.position + p.position) / 2 + px.right * -5.5f + Vector3.up * 1.8f, (px.position + p.position) / 2 + Vector3.up); }
+                if (!d && back.pound.Current == GroundPound.Step.Aiming) { d = true; for (int i = 0; i < 15; i++) yield return null; Shot($"{hero}_{k}_3cast"); }
+                yield return null;
+            }
+            Debug.Log($"RES {hero} {k}: cast {back.CastCount}, player first hurt after {first:F2} s and lost {most:F0}, he was busy {took:F2} s, glow {back.glow.enabled}, left over {Fireball.InFlight.Count} balls, occupied {attack.Occupied}");
+            if (back.CastCount != 1) failed.Add($"{k}: cast {back.CastCount} times"); if (most < 5) failed.Add($"{k}: player lost {most}"); if (back.IsCasting || attack.Occupied || back.Current != PyroCastBack.Step.None) failed.Add($"{k}: still busy"); yield return For(4.5f); if (GameObject.Find("Cast back")) failed.Add($"{k}: ball left");
+        }
+        Assert.IsEmpty(failed, string.Join("; ", failed));
+    }
+    [UnityTest, Timeout(300000)] public IEnumerator CastsBackFire() { yield return EveryAbility("fire"); }
+    [UnityTest, Timeout(300000)] public IEnumerator CastsBackLightning() { yield return EveryAbility("light"); }
+    [UnityTest, Timeout(200000)] public IEnumerator Forgets()
+    {
+        yield return Place(7); h.maxHealth = 1000; Heal(h); for (int i = 0; i < 2; i++) { yield return Use(AbilityKind.Shot); Assert.AreEqual(1, back.HitCount); Assert.AreEqual(AbilityKind.Shot, back.Remembered); yield return Use(AbilityKind.Charged); Assert.AreEqual(1, back.HitCount); Assert.AreEqual(AbilityKind.Charged, back.Remembered); } Assert.AreEqual(0, back.CastCount);
+        // knocked out with one hit in memory, and knocked out while he is casting
+        h.TakeHit(5000, Vector3.zero, p); yield return For(.2f); Assert.IsTrue(h.IsDown); Assert.AreEqual(0, back.HitCount); Assert.IsFalse(back.glow.enabled); Shot("down", pyro.transform.position + new Vector3(3, 2, 3), pyro.transform.position + Vector3.up * .5f); yield return For(7); Assert.IsFalse(h.IsDown); Assert.AreEqual(1000, h.Current);
+        yield return Use(AbilityKind.Shot); yield return Use(AbilityKind.Shot); Assert.IsTrue(back.IsCasting || back.CastCount > 0); while (back.Remembered == null) { Assert.Less(back.CastCount, 9); yield return Use(AbilityKind.Shot); } h.TakeHit(5000, Vector3.zero, p); yield return For(.2f); Assert.IsFalse(back.IsCasting); Assert.IsFalse(attack.Occupied); Assert.AreEqual(PyroCastBack.Step.None, back.Current); yield return For(1); Assert.IsNull(GameObject.Find("Kept by Pyro"));
+    }
+    // the rival's hits too: he gets them back, the player does not
+    [UnityTest, Timeout(200000)] public IEnumerator RivalGetsItBack()
+    {
+        foreach (var lightning in new[] { true, false })
+        {
+            yield return Place(7); rival.SetActive(true); var r = rival.GetComponent<RivalController>(); r.StopAllCoroutines(); r.enabled = false; rival.GetComponent<CharacterController>().enabled = false; rival.transform.position = pyro.transform.position + pyro.transform.forward * 5 + pyro.transform.right * 3.5f; rival.GetComponent<CharacterController>().enabled = true; rival.GetComponent<RivalHero>().Use(lightning ? HeroKind.Lightning : HeroKind.Fire); var rh = rival.GetComponent<Health>(); Heal(rh); follow = false; yield return For(.3f);
+            for (int i = 0; i < 2; i++) { typeof(RivalController).GetMethod("Shoot", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(r, new object[] { pyro.transform.position + Vector3.up * 1.2f }); yield return For(.7f); }
+            yield return For(2); Debug.Log($"RES rival {(lightning ? "lightning" : "fire")}: cast {back.CastCount}, rival has {rh.Current}, player {ph.Current}"); Assert.AreEqual(1, back.CastCount); Assert.Less(rh.Current, rh.maxHealth - 5); Assert.AreEqual(ph.maxHealth, ph.Current);
+        }
+    }
+    // somebody who keeps sprinting sideways gets away from most of it
+    [UnityTest, Timeout(300000)] public IEnumerator Dodging()
+    {
+        int hit = 0, tries = 10; for (int i = 0; i < tries; i++) { pc.Teleport(new Vector3(-6, .05f, -8), Quaternion.identity); yield return Place(9); var ball = p.GetComponentInChildren<FireballShooter>().fireballPrefab; h.TakeHit(1, Vector3.zero, p, new Ability { kind = AbilityKind.Shot, ball = ball }); h.TakeHit(1, Vector3.zero, p, new Ability { kind = AbilityKind.Shot, ball = ball }); follow = false; Keys(Key.D, Key.LeftShift); Heal(ph); yield return For(1.9f); Keys(); Assert.AreEqual(1, back.CastCount); if (ph.Current < ph.maxHealth) hit++; }
+        Debug.Log($"RES dodging: hit {hit} of {tries}"); Assert.Less(hit, 8);
+    }
+    IEnumerator Call() { Keys(Key.P); yield return null; yield return null; Keys(); yield return null; pyro = p.GetComponent<PyroTrial>().Current; Assert.IsNotNull(pyro, "P did not bring him"); Take(); }
+    IEnumerator Fight(string where)
+    {
+        yield return Call(); Assert.IsTrue(pyro.GetComponent<BrawlerCrawlOut>().IsCrawling); float away = Vector3.Distance(pyro.transform.position, p.position); yield return For(1.9f); Shot(where + "_called"); yield return For(2.4f); Assert.IsFalse(pyro.GetComponent<BrawlerCrawlOut>().IsCrawling);
+        int swipes = 0, downs = 0, casts = 0; float lost = 0, had = ph.Current, still = 0, high = 0, fastest = 0, far = 0; var last = attack.Current; var was = pyro.transform.position; var plans = new Dictionary<string, int>(); bool shot = false; var an = pyro.GetComponent<Animator>(); float wait = 0;
+        for (float t = 0; t < 75; t += Time.deltaTime)
+        {
+            if (attack.Current != last) { last = attack.Current; if (last != BrawlerAttack.Step.None) swipes++; } if (ph.Current < had) lost += had - ph.Current; had = ph.Current; if (!ph.IsDown && ph.Current < 40) { Heal(ph); had = ph.Current; } if (!shot && swipes > 1 && an.GetCurrentAnimatorStateInfo(0).IsName("Punch") && an.GetCurrentAnimatorStateInfo(0).normalizedTime > .37f) { shot = true; var m = (pyro.transform.position + p.position) / 2; Shot(where + "_swipe", m + pyro.transform.right * 4.5f + Vector3.up * 1.6f, m + Vector3.up); }
+            plans[c.Current.ToString()] = plans.TryGetValue(c.Current.ToString(), out var q) ? q + 1 : 1; fastest = Mathf.Max(fastest, c.GroundSpeed); high = Mathf.Max(high, pyro.transform.position.y); far = Mathf.Max(far, Vector3.Distance(pyro.transform.position, p.position)); still = (pyro.transform.position - was).magnitude < .003f ? still + Time.deltaTime : 0; wait = Mathf.Max(wait, still); was = pyro.transform.position;
+            if ((int)(t / 6) % 2 == 0) { var way = (int)(t * 1.1f) % 4; Keys(way == 0 ? Key.W : way == 1 ? Key.D : way == 2 ? Key.S : Key.A, Key.LeftShift); } else Keys();
+            if (t > 40 && (int)(t * 60) % 150 == 0) { h.TakeHit(20, Vector3.zero, p, p.GetComponentInChildren<FireballShooter>().BoltAbility); } casts = Mathf.Max(casts, back.CastCount); if (h.IsDown) downs++; yield return null;
+        }
+        Keys(); Debug.Log($"RES {where}: came {away:F1} m away, {swipes} swipes, player lost {lost:F0}, cast back {casts}, fastest {fastest:F1}, highest {high:F1}, furthest away {far:F1}, longest still {wait:F1} s, knocked out {downs > 0}, {string.Join(" ", plans.Select(x => x.Key + " " + x.Value / 60 + " s"))}");
+        Assert.Greater(swipes, 8); Assert.Greater(lost, 20); Assert.Greater(casts, 0); Assert.Greater(fastest, 6); Assert.Greater(downs, 0); yield return For(.5f); Keys(Key.P); yield return null; yield return null; Keys(); yield return For(.2f); Assert.IsNull(p.GetComponent<PyroTrial>().Current); Assert.AreEqual(0, UnityEngine.Object.FindObjectsByType<PyroCastBack>(FindObjectsInactive.Include).Length); Assert.IsNull(GameObject.Find("Kept by Pyro"));
+    }
+    [UnityTest, Timeout(600000)] public IEnumerator FightArena() { yield return Fight("arena"); }
+    [UnityTest, Timeout(600000)] public IEnumerator FightInCity() { yield return Fight("city"); }
+    // in the middle of a round: his knockouts do not count for it
+    [UnityTest, Timeout(200000)] public IEnumerator DuringRounds()
+    {
+        yield return For(1.5f); var r = p.GetComponent<Rounds>(); yield return Call(); yield return For(5); int kills = r.Kills, all = p.GetComponent<PlayerLevel>().Kills; h.TakeHit(5000, Vector3.zero, p); yield return For(1); Debug.Log($"RES rounds: kills {kills} -> {r.Kills} of {r.KillsNeeded}, all {all} -> {p.GetComponent<PlayerLevel>().Kills}"); Assert.AreEqual(kills, r.Kills); Assert.AreEqual(1, r.Number); yield return For(8); Assert.IsNotNull(p.GetComponent<PyroTrial>().Current); Assert.IsFalse(h.IsDown);
+    }
+    // the whole round in the city: the rival three times, then Pyro alone three times, and only then round 2
+    [UnityTest, Timeout(300000)] public IEnumerator RoundsEndWithHimCity()
+    {
+        var r = p.GetComponent<Rounds>(); ph.maxHealth = 99999; Heal(ph); var rh = rival.GetComponent<Health>(); yield return For(1);
+        IEnumerator Beat(Health who) { for (float t = 0; t < 60 && r.Kills < 3; t += Time.deltaTime) { if (!who.IsDown && !who.Protected) who.TakeHit(5000, Vector3.zero, p); yield return null; } }
+        yield return Beat(rh); Assert.AreEqual(3, r.Kills); Assert.IsFalse(r.PyrosTurn); yield return For(4); Assert.IsTrue(r.PyrosTurn); Assert.AreEqual(1, r.Number); var all = UnityEngine.Object.FindObjectsByType<PyroCastBack>(FindObjectsInactive.Exclude); Assert.AreEqual(1, all.Length); pyro = all[0].gameObject; Take(); Debug.Log($"RES city round: Pyro came up {Vector3.Distance(pyro.transform.position, p.position):F1} m away"); yield return For(20); Assert.AreEqual(1, r.Number); Assert.AreEqual(0, UnityEngine.Object.FindObjectsByType<BrawlerController>(FindObjectsInactive.Exclude).Count(b => !b.GetComponent<PyroCastBack>()));
+        yield return Beat(h); Assert.AreEqual(3, r.Kills); yield return For(6); Assert.AreEqual(2, r.Number); Assert.IsFalse(r.PyrosTurn); Assert.AreEqual(1, UnityEngine.Object.FindObjectsByType<BrawlerController>(FindObjectsInactive.Exclude).Count(b => !b.GetComponent<PyroCastBack>()));
+    }
+}
